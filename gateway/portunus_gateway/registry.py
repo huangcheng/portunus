@@ -6,13 +6,15 @@ Invariants
 * Newly discovered **tools** from probe start enabled. Enablement flips only via
   ``POST /tools/{id}/enable`` — reprobes update schema/description/annotations but never
   enablement. Operator-disabled tools stay disabled across unchanged and changed reprobes.
+* A tool missing from upstream ``tools/list`` is deleted only when it carries no operator
+  state (still enabled, no ``schema_override``). Disabled or overridden rows are kept, so an
+  operator's choice is never silently reset; invoke reports them as ``tool_missing``.
 * The closed argv grammar is validated on create *and again at probe time* (policy can change
   between the two); the runner re-validates before ``exec`` and stays authoritative.
 * Env literals live only in the vault (AES-GCM, AAD-bound to the entry id). They are decrypted
   just-in-time for a probe and never returned by any API or written to the audit log.
 * A probe is an ephemeral runner child in the ``probe`` pool: at most ``max_probes`` at once,
-  one per server, outside the invoke slot FSM and its caps. Tools that disappeared from the
-  upstream catalog are kept (invoke reports ``tool_missing``).
+  one per server, outside the invoke slot FSM and its caps.
 """
 
 from __future__ import annotations
@@ -33,7 +35,7 @@ _OAUTH_JOB_SITES: dict[str, tuple[str, float]] = {}  # job_id -> (site_id, expir
 _OAUTH_JOB_SITE_TTL_S = 300.0
 
 from portunus_shared import ALLOWED_PORTUNUS_ENV, DEFAULTS, PortunusError, validate_stdio_command
-from sqlalchemy import case, func, literal, or_, select, update
+from sqlalchemy import Text, case, cast, delete, func, literal, or_, select, update
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -71,6 +73,14 @@ log = logging.getLogger("portunus.gateway.registry")
 # a site when known, but do not mark the *path* unhealthy. ``runner_unavailable`` with
 # no site attached is a no-op in ``_record_site_outcome``.
 NETWORK_FAILURE_CODES = frozenset({"upstream_timeout", "runner_unavailable", "upstream_crash"})
+
+
+# Probe removal guard: never delete when a catalog of at least this many tools loses half or
+# more of its entries in one reply (a truncated page or failed tools/list, not a real change).
+_REMOVE_GUARD_MIN_TOOLS = 4
+# A guarded removal is confirmed only this long after it was first seen. Manual reprobes and
+# activity retries land seconds apart; the scheduled probe (900s default) lands after this.
+_REMOVE_CONFIRM_MIN_GAP_S = 600
 
 
 class SiteHealthPolicy:
@@ -2280,6 +2290,29 @@ class Registry:
                 raise RegistryError(422, "invalid_oauth", "server has no oauth config")
             return cfg
 
+    @staticmethod
+    async def _guarded_since(
+        s: AsyncSession, server_id: uuid.UUID, missing: list[str]
+    ) -> datetime | None:
+        """When the current unbroken run of guarded probes with this missing set began."""
+        rows = (
+            await s.execute(
+                select(AuditEvent.created_at, AuditEvent.detail)
+                .where(AuditEvent.action == "server.probe", AuditEvent.target == str(server_id))
+                .order_by(AuditEvent.created_at.desc())
+                .limit(50)
+            )
+        ).all()
+        since: datetime | None = None
+        for created_at, detail in rows:
+            d = detail if isinstance(detail, dict) else {}
+            if not d.get("removal_guarded") or sorted(d.get("missing") or []) != missing:
+                break
+            since = created_at
+        if since is not None and since.tzinfo is None:
+            since = since.replace(tzinfo=timezone.utc)
+        return since
+
     async def _commit_probe(
         self,
         server_id: uuid.UUID,
@@ -2287,6 +2320,16 @@ class Registry:
         incoming: list[dict[str, Any]],
         audit_extra: dict[str, Any],
     ) -> dict[str, Any]:
+        """Persist one ``tools/list`` result: add new, refresh changed, delete removed.
+
+        New tools start enabled (operators can disable them). A tool that vanished upstream
+        is deleted when it carries no operator state, so an agent can no longer see or call
+        a tool the vendor removed. A disabled or schema-overridden row is retained instead.
+        Guard: an empty list, or one that drops half or more of a catalog of at least
+        ``_REMOVE_GUARD_MIN_TOOLS`` tools, is more likely a transient upstream fault than a
+        real change. Nothing is deleted until probes have reported the same missing set for
+        ``_REMOVE_CONFIRM_MIN_GAP_S``. The audit row says which of these applied.
+        """
         now = datetime.now(timezone.utc)
         async with self._sf() as s:
             server = await self._get_server(s, server_id)  # deleted while probing -> 404
@@ -2333,6 +2376,56 @@ class Registry:
                     changed.append(tool.upstream_name)
             seen = {i["name"] for i in incoming}
             missing = sorted(n for n in existing if n not in seen)
+            # Only rows with no operator state go; a disabled or overridden row is kept.
+            removable = [
+                n for n in missing if existing[n].enabled and existing[n].schema_override is None
+            ]
+            # Nothing deletable means nothing to guard (and no confirm/guard flapping).
+            guarded = bool(removable) and (
+                not incoming
+                or (
+                    len(existing) >= _REMOVE_GUARD_MIN_TOOLS
+                    and len(missing) * 2 >= len(existing)
+                )
+            )
+            # A suspicious reply only takes effect once probes have kept reporting the same
+            # missing set for _REMOVE_CONFIRM_MIN_GAP_S. A truncated listing (even reprobed
+            # seconds later) never deletes anything; a genuine removal converges on the next
+            # scheduled probe instead of never.
+            confirmed = False
+            if guarded:
+                since = await self._guarded_since(s, server_id, missing)
+                confirmed = (
+                    since is not None
+                    and (now - since).total_seconds() >= _REMOVE_CONFIRM_MIN_GAP_S
+                )
+            if confirmed:
+                guarded = False
+            removed: list[str] = []
+            retained: list[str] = []
+            if guarded:
+                retained = list(missing)
+            elif missing:
+                if removable:
+                    # Operator state is re-checked inside the DELETE: it may have changed
+                    # since the snapshot above.
+                    # A None JSON value is stored as the text 'null', not SQL NULL.
+                    no_override = or_(
+                        Tool.schema_override.is_(None),
+                        cast(Tool.schema_override, Text) == "null",
+                    )
+                    gone = await s.execute(
+                        delete(Tool)
+                        .where(
+                            Tool.server_id == server_id,
+                            Tool.upstream_name.in_(removable),
+                            Tool.enabled.is_(True),
+                            no_override,
+                        )
+                        .returning(Tool.upstream_name)
+                    )
+                    removed = sorted(gone.scalars().all())
+                retained = [n for n in missing if n not in removed]
             server.last_probe_at = now
             server.last_ok_at = now
             server.last_error_code = None
@@ -2347,6 +2440,10 @@ class Registry:
                         "added": added,
                         "changed": changed,
                         "missing": missing,
+                        "removed": removed,
+                        "retained": retained,
+                        **({"removal_guarded": True} if guarded else {}),
+                        **({"removal_confirmed": True} if confirmed else {}),
                         **audit_extra,
                     },
                 )
@@ -2367,6 +2464,10 @@ class Registry:
             "added": added,
             "changed": sorted(changed),
             "missing": missing,
+            "removed": removed,
+            "retained": retained,
+            "removal_guarded": guarded,
+            "removal_confirmed": confirmed,
             "tools": views,
         }
 

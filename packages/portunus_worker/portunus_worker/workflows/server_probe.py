@@ -9,6 +9,9 @@ builtins (Graph / JMAP) and remote MCP ``tools/list`` must authenticate when a
 vault Authorization is present so revoked tokens / bad passwords become
 ``auth_required`` here — do not add a parallel Temporal “credential-health”
 loop. OAuth access-token renewal stays in ``OAuthRefreshWorkflow``.
+
+**Tool drift:** every successful probe reconciles the stored tool list with upstream
+``tools/list`` (add new, refresh changed, delete removed). It is the only tool-sync loop.
 """
 
 from __future__ import annotations

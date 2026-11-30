@@ -15,14 +15,15 @@ import stat
 import sys
 import tempfile
 import uuid
+from datetime import timedelta
 from pathlib import Path
 
 import httpx
 import pytest
-from portunus_gateway.db.models import AuditEvent, Server, VaultEntry
+from portunus_gateway.db.models import AuditEvent, Server, Tool, VaultEntry
 from portunus_gateway.db.session import async_session
 from portunus_gateway.operator_api import create_app, require_operator, require_step_up
-from portunus_gateway.registry import Registry
+from portunus_gateway.registry import _REMOVE_CONFIRM_MIN_GAP_S, Registry
 from portunus_gateway.runner_client import RunnerClient, RunnerRequestError
 from portunus_gateway.vault import Vault
 from portunus_runner.main import RunnerServer
@@ -507,7 +508,160 @@ async def test_reprobe_preserves_operator_enablement(scripted):
     runner.tools = [_tool("beta")]
     r = await client.post(f"/api/servers/{sid}/probe")
     assert sorted(r.json()["missing"]) == ["alpha", "gamma"]
-    assert len((await client.get(f"/api/servers/{sid}/tools")).json()) == 3  # rows retained
+    assert sorted(r.json()["removed"]) == ["alpha", "gamma"]
+    # Vanished upstream -> gone for agents too (no stale, still-callable tools).
+    assert [t["name"] for t in (await client.get(f"/api/servers/{sid}/tools")).json()] == ["beta"]
+    assert (await client.get(f"/api/servers/{sid}/tools")).json()[0]["enabled"] is False
+
+
+async def test_removed_tool_that_returns_comes_back_enabled(scripted):
+    client, _registry, runner = scripted
+    sid = await _mk(client)
+    await client.post(f"/api/servers/{sid}/probe")  # alpha, beta
+    runner.tools = [_tool("beta")]
+    await client.post(f"/api/servers/{sid}/probe")  # alpha removed
+    runner.tools = [_tool("beta"), _tool("alpha")]
+    r = await client.post(f"/api/servers/{sid}/probe")
+    assert r.json()["added"] == 1
+    now = {t["name"]: t for t in (await client.get(f"/api/servers/{sid}/tools")).json()}
+    assert now["alpha"]["enabled"] is True  # re-discovered tools start enabled, as before
+
+
+async def test_missing_tool_with_operator_state_is_retained(scripted):
+    client, _registry, runner = scripted
+    sid = await _mk(client)
+    names = ["a", "b", "c", "d", "e", "f", "g", "h"]
+    runner.tools = [_tool(n) for n in names]
+    await client.post(f"/api/servers/{sid}/probe")
+    by_name = {t["name"]: t for t in (await client.get(f"/api/servers/{sid}/tools")).json()}
+    await client.post(f"/api/tools/{by_name['a']['id']}/enable", json={"enabled": False})
+    async with async_session() as s:
+        row = (await s.execute(select(Tool).where(Tool.upstream_name == "d"))).scalar_one()
+        row.schema_override = {"type": "object", "properties": {"x": {"type": "string"}}}
+        await s.commit()
+    # Upstream drops a (disabled), c (plain), d (overridden): 3 of 8, under the guard.
+    runner.tools = [_tool(n) for n in ["b", "e", "f", "g", "h"]]
+    r = await client.post(f"/api/servers/{sid}/probe")
+    assert r.status_code == 200
+    assert r.json()["removed"] == ["c"]
+    assert r.json()["retained"] == ["a", "d"]
+    left = {t["name"]: t for t in (await client.get(f"/api/servers/{sid}/tools")).json()}
+    assert set(left) == {"a", "b", "d", "e", "f", "g", "h"}
+    assert left["a"]["enabled"] is False  # operator choice kept
+    assert left["d"]["schema_override"] is not None  # pinned schema kept
+
+
+async def test_nothing_deletable_is_never_guarded_or_confirmed(scripted):
+    client, _registry, runner = scripted
+    sid = await _mk(client)
+    await client.post(f"/api/servers/{sid}/probe")
+    for t in (await client.get(f"/api/servers/{sid}/tools")).json():
+        await client.post(f"/api/tools/{t['id']}/enable", json={"enabled": False})
+    runner.tools = []  # every missing row is operator-disabled: nothing could be deleted
+    for _ in range(3):
+        r = await client.post(f"/api/servers/{sid}/probe")
+        await _age_probe_audits(sid, seconds=_REMOVE_CONFIRM_MIN_GAP_S + 1)
+        body = r.json()
+        assert body["removal_guarded"] is False and body["removal_confirmed"] is False
+        assert body["removed"] == [] and body["retained"] == ["alpha", "beta"]
+    ev = [e for e in await _audit_rows() if e.action == "server.probe"][-1]
+    assert "removal_guarded" not in ev.detail and "removal_confirmed" not in ev.detail
+
+
+async def test_large_removal_takes_effect_once_confirmed_by_later_probe(scripted):
+    client, _registry, runner = scripted
+    sid = await _mk(client)
+    names = [f"t{i}" for i in range(8)]
+    runner.tools = [_tool(n) for n in names]
+    await client.post(f"/api/servers/{sid}/probe")
+    keep = names[:3]
+    runner.tools = [_tool(n) for n in keep]  # 5 of 8 vanish: guarded on first sight
+    r1 = await client.post(f"/api/servers/{sid}/probe")
+    assert r1.json()["removal_guarded"] is True
+    assert r1.json()["removed"] == []
+    assert sorted(r1.json()["retained"]) == names[3:]
+    # An immediate reprobe (operator click, activity retry) must not confirm a truncated reply.
+    r2 = await client.post(f"/api/servers/{sid}/probe")
+    assert r2.json()["removal_guarded"] is True
+    assert len((await client.get(f"/api/servers/{sid}/tools")).json()) == 8
+    # The run of identical guarded probes began long enough ago: the scheduled probe confirms.
+    await _age_probe_audits(sid, seconds=_REMOVE_CONFIRM_MIN_GAP_S + 1)
+    r3 = await client.post(f"/api/servers/{sid}/probe")
+    assert r3.json()["removal_guarded"] is False
+    assert r3.json()["removal_confirmed"] is True
+    assert sorted(r3.json()["removed"]) == names[3:]
+    assert [t["name"] for t in (await client.get(f"/api/servers/{sid}/tools")).json()] == keep
+    ev = [e for e in await _audit_rows() if e.action == "server.probe"][-1]
+    assert ev.detail["removal_confirmed"] is True
+
+
+async def test_guarded_reply_with_different_missing_set_is_not_confirmed(scripted):
+    client, _registry, runner = scripted
+    sid = await _mk(client)
+    names = [f"t{i}" for i in range(8)]
+    runner.tools = [_tool(n) for n in names]
+    await client.post(f"/api/servers/{sid}/probe")
+    runner.tools = [_tool(n) for n in names[:3]]  # first truncated reply
+    await client.post(f"/api/servers/{sid}/probe")
+    await _age_probe_audits(sid, seconds=_REMOVE_CONFIRM_MIN_GAP_S + 1)
+    runner.tools = [_tool(n) for n in names[:2] + names[4:5]]  # different missing set
+    r = await client.post(f"/api/servers/{sid}/probe")
+    assert r.json()["removal_guarded"] is True
+    assert r.json()["removed"] == []
+    assert len((await client.get(f"/api/servers/{sid}/tools")).json()) == 8
+
+
+async def test_empty_tools_list_deletes_nothing(scripted):
+    client, _registry, runner = scripted
+    sid = await _mk(client)
+    await client.post(f"/api/servers/{sid}/probe")
+    runner.tools = []
+    r = await client.post(f"/api/servers/{sid}/probe")
+    assert r.status_code == 200
+    assert r.json()["removed"] == []
+    assert len((await client.get(f"/api/servers/{sid}/tools")).json()) == 2
+    ev = [e for e in await _audit_rows() if e.action == "server.probe"][-1]
+    assert ev.detail["removal_guarded"] is True
+    assert ev.detail["missing"] == ["alpha", "beta"]
+
+
+async def test_mass_removal_is_guarded_on_larger_catalogs(scripted):
+    client, _registry, runner = scripted
+    sid = await _mk(client)
+    runner.tools = [_tool(f"t{i}") for i in range(6)]
+    await client.post(f"/api/servers/{sid}/probe")
+    runner.tools = [_tool("t0"), _tool("t1")]  # 4 of 6 vanish: likely a bad upstream reply
+    r = await client.post(f"/api/servers/{sid}/probe")
+    assert r.status_code == 200
+    assert r.json()["removed"] == []
+    assert len((await client.get(f"/api/servers/{sid}/tools")).json()) == 6
+    # Exactly half missing is the shape of a listing truncated after its first page.
+    runner.tools = [_tool(f"t{i}") for i in range(3)]
+    r = await client.post(f"/api/servers/{sid}/probe")
+    assert r.json()["removal_guarded"] is True and r.json()["removed"] == []
+    # A smaller, genuine removal on the same catalog still goes through.
+    runner.tools = [_tool(f"t{i}") for i in range(5)]
+    r = await client.post(f"/api/servers/{sid}/probe")
+    assert r.json()["removed"] == ["t5"]
+
+
+async def _audit_rows():
+    async with async_session() as s:
+        return (await s.execute(select(AuditEvent).order_by(AuditEvent.created_at))).scalars().all()
+
+
+async def _age_probe_audits(server_id: str, *, seconds: int) -> None:
+    async with async_session() as s:
+        rows = (
+            await s.execute(
+                select(AuditEvent).where(
+                    AuditEvent.action == "server.probe", AuditEvent.target == server_id
+                )
+            )
+        ).scalars().all()
+        for row in rows:
+            row.created_at = row.created_at - timedelta(seconds=seconds)
+        await s.commit()
 
 
 @pytest.mark.parametrize(
