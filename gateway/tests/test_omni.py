@@ -311,9 +311,9 @@ async def test_tool_calls_are_rate_limited_per_key(rate_stack):
             await c.call_tool("portunus_invoke_tool", {"server": "fix", "tool": "alpha"})
         ).is_error
         assert not (
-            await c.call_tool("portunus_invoke_tool", {"server": "demo", "tool": "alpha"})
+            await c.call_tool("portunus_invoke_tool", {"server": "fix", "tool": "alpha"})
         ).is_error
-        over = await c.call_tool("portunus_invoke_tool", {"server": "demo", "tool": "alpha"})
+        over = await c.call_tool("portunus_invoke_tool", {"server": "fix", "tool": "alpha"})
     assert error_code(over) == "rate_limited"
     body = over.structured_content or {}
     err = body.get("error") if isinstance(body, dict) else None
@@ -652,7 +652,7 @@ async def test_discover_tools_inlines_input_schema(stack):
         token2, _ = await stack.add_key(sid, other)
         async with stack.client(token2) as c2:
             page = payload(
-                await c2.call_tool("portunus_discover_tools", {"server": "demo", "limit": 1})
+                await c2.call_tool("portunus_discover_tools", {"server": "fix", "limit": 1})
             )
             if page.get("next_cursor"):
                 bad = await c2.call_tool(
@@ -937,16 +937,16 @@ async def test_rate_limit_per_key(stack):
     async with stack.client(t1) as c1, stack.client(t2) as c2:
         for _ in range(3):
             assert not (
-                await c1.call_tool("portunus_invoke_tool", {"server": "demo", "tool": "alpha"})
+                await c1.call_tool("portunus_invoke_tool", {"server": "fix", "tool": "alpha"})
             ).is_error
         assert (
             error_code(
-                await c1.call_tool("portunus_invoke_tool", {"server": "demo", "tool": "alpha"})
+                await c1.call_tool("portunus_invoke_tool", {"server": "fix", "tool": "alpha"})
             )
             == "rate_limited"
         )
         assert not (
-            await c2.call_tool("portunus_invoke_tool", {"server": "demo", "tool": "alpha"})
+            await c2.call_tool("portunus_invoke_tool", {"server": "fix", "tool": "alpha"})
         ).is_error  # per key
         # Discovery never hits the invoke budget.
         assert not (await c1.call_tool("portunus_discover_servers", {})).is_error

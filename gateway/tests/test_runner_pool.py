@@ -355,15 +355,20 @@ async def test_attach_hooks_reconcile_per_site(manager, site_a, site_b, authz):
     assert site_b.ops.count("inventory") == 1 and "inventory" not in site_a.ops
 
 
-async def test_attach_publishes_runner_connected_gauge(manager, site_a, site_b, monkeypatch):
+async def test_runner_connected_gauge_published_after_setup_and_on_disconnect(
+    manager, site_a, site_b, monkeypatch
+):
     calls: list[tuple[str, int]] = []
 
     def capture(site_id: str, connected: int) -> None:
         calls.append((site_id, connected))
 
     monkeypatch.setattr("portunus_gateway.telemetry.set_runner_connected", capture)
-    # Re-attach so the wrapped hooks call the patched publisher.
     manager.attach(manager.pool)
+    # attach() must not publish: that would configure OTel before the lifespan's
+    # versioned setup_telemetry(), which then becomes a no-op.
+    assert calls == []
+    manager.publish_runner_gauges()
     assert ("site-a", 1) in calls and ("site-b", 1) in calls
     site_a.connected = False
     await site_a.on_disconnected()

@@ -148,7 +148,8 @@ async def test_rpc_child_death_mid_call_tags_child_exited(ready):
     frames = []
     for _ in range(3):
         frames.append(await asyncio.wait_for(read_frame(c.r), 5))
-        if any(f.get("request_id") == req["request_id"] for f in frames):
+        got_reply = any(f.get("request_id") == req["request_id"] for f in frames)
+        if got_reply and any(f.get("op") == "child_exited" for f in frames):
             break
     assert any(f.get("op") == "child_exited" for f in frames)
     rep = next(f for f in frames if f.get("request_id") == req["request_id"])
