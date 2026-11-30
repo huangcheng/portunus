@@ -374,7 +374,8 @@ print(
             # vendor_bin skips names that would shadow an image tool; surface that here.
             resolved=\$(docker exec '$runner' readlink -f '$dest' || true)
             if [ \"\$resolved\" != '$host_dest' ]; then
-              echo \"$dest resolves to '\$resolved', not $host_dest (shadowed by an image tool?)\" >&2
+              echo \"$dest resolves to '\$resolved', not $host_dest: an image tool or a leftover\" \
+                \"docker-cp file shadows it (recreate the runner: docker compose up -d)\" >&2
               exit 1
             fi
           fi

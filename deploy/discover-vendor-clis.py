@@ -73,6 +73,7 @@ def main() -> int:
 
     mdir = _manifests_dir()
     seen_dest: set[str] = set()
+    seen_host_dest: set[str] = set()
     for path in sorted(mdir.glob("*.yaml")) + sorted(mdir.glob("*.yml")):
         if load_manifest is not None:
             try:
@@ -200,8 +201,13 @@ def main() -> int:
                 file=sys.stderr,
             )
             continue
+        # /usr/local/bin/x and vendor-bin/x alias the same host file.
+        if host_dest in seen_host_dest:
+            print(f"skip {path.name}: host path {host_dest} already claimed", file=sys.stderr)
+            continue
         rec["host_dest"] = host_dest
         seen_dest.add(rec["dest"])
+        seen_host_dest.add(host_dest)
         _emit(rec)
     return 0
 

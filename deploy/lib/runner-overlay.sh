@@ -20,15 +20,20 @@ RUNNER_CODE_PACKAGES=(
 
 # Reject .. segments / empty overlay roots (callers pass this into remote rsync --delete).
 overlay_path_ok() {
-  local p="$1" canon
-  [[ "$p" =~ ^/[A-Za-z0-9._/-]+$ && "$p/" != *"/../"* ]] || return 1
-  # "//", "/.", "/./" canonicalize to "/" and would make rsync --delete target /<name>.
-  canon="$(realpath -m -- "$p" 2>/dev/null || printf '%s' "$p")"
-  [[ "$canon" != "/" ]]
+  local p="${1%/}" seg segs
+  [[ "$p" =~ ^/[A-Za-z0-9._/-]+$ ]] || return 1
+  # Every segment must be a real name: "//", "/.", ".." would let rsync --delete reach
+  # the filesystem root or a sibling (portable; BSD realpath has no -m).
+  IFS=/ read -r -a segs <<<"${p#/}"
+  [[ ${#segs[@]} -ge 1 ]] || return 1
+  for seg in "${segs[@]}"; do
+    [[ -n "$seg" && "$seg" != "." && "$seg" != ".." ]] || return 1
+  done
 }
 
+# Docker's own rule: alphanumeric first, so a name is never parsed as an option.
 container_name_ok() {
-  [[ -z "${1:-}" || "$1" =~ ^[A-Za-z0-9._-]+$ ]]
+  [[ -z "${1:-}" || "$1" =~ ^[A-Za-z0-9][A-Za-z0-9._-]*$ ]]
 }
 
 # Prefer PORTUNUS_SKILL_BRIDGE_SRC, then $1/packages/..., then the image path.
@@ -38,8 +43,10 @@ resolve_skill_bridge_src() {
     printf '%s\n' "$PORTUNUS_SKILL_BRIDGE_SRC"
     return 0
   fi
-  local cand
-  for cand in ${root:+"$root/packages/portunus_skill_bridge"} /app/packages/portunus_skill_bridge; do
+  local cand candidates=()
+  [[ -n "$root" ]] && candidates+=("$root/packages/portunus_skill_bridge")
+  candidates+=(/app/packages/portunus_skill_bridge)
+  for cand in "${candidates[@]}"; do
     if [[ -d "$cand" ]]; then
       printf '%s\n' "$cand"
       return 0

@@ -12,6 +12,8 @@ import os
 import sys
 from pathlib import Path
 
+# Keep in step with portunus_skill_bridge.provision_paths (VENDOR_BIN, LINKED_DIR), which
+# decides where fleet sync installs; a mismatch makes every vendor CLI vanish.
 VENDOR_BIN = Path("/var/lib/portunus/vendor-bin")
 LINK_DIR = Path("/usr/local/bin")
 
