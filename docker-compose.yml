@@ -18,6 +18,8 @@ x-common: &common
     args:
       WITH_POSTGRES: ${WITH_POSTGRES:-0}
   image: portunus:local
+  # PID 1 must reap orphaned grandchildren of killed stdio children (zombies otherwise).
+  init: true
   restart: unless-stopped
   user: "10001:10001"
 

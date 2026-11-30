@@ -12,9 +12,10 @@
 # sync can continue other components.
 set -euo pipefail
 HERE="$(cd "$(dirname "$0")" && pwd)"
-RCLONE_VERSION="${PORTUNUS_RCLONE_VERSION:-1.68.2}"
-# Comma-separated fallbacks when the pinned version cannot be fetched.
-RCLONE_VERSION_FALLBACKS="${PORTUNUS_RCLONE_VERSION_FALLBACKS:-1.68.2,1.67.0,1.65.2}"
+# Catalog apps set the floor: drime needs the drime backend (rclone >= 1.73).
+RCLONE_VERSION="${PORTUNUS_RCLONE_VERSION:-1.75.2}"
+# Comma-separated fallbacks when the pinned version cannot be fetched (all >= 1.73).
+RCLONE_VERSION_FALLBACKS="${PORTUNUS_RCLONE_VERSION_FALLBACKS:-1.75.2,1.74.4,1.73.5}"
 SHIM_DIR="/var/lib/portunus/skills/rclone-shim"
 SSH_OPTS=(-o ConnectTimeout=10)
 # Writable cache (deploy/ is often bind-mounted :ro into the Temporal worker).

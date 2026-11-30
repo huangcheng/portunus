@@ -2,6 +2,8 @@ services:
   portunus-runner:
     image: portunus:local
     entrypoint: []
+    # PID 1 must reap orphaned grandchildren of killed stdio children (zombies otherwise).
+    init: true
     restart: unless-stopped
     user: "0:0"
     network_mode: host
