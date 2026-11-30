@@ -1,7 +1,43 @@
 import { useEffect, useState } from "react";
-import { api, type FleetResponse } from "./api";
-import { fmtTimestamp } from "./format";
+import { api, type FleetResponse, type RunnerHealth, type RunnerWarning, type RunnerWarningCode } from "./api";
+import { fmtBytes, fmtTimestamp, fmtUptime } from "./format";
 import { Icon } from "./icons/ui";
+
+type WarningText = { label: (h?: RunnerHealth | null) => string; title: string };
+
+// Keyed by string: the gateway may send warnings this build does not know yet.
+const WARNING_TEXT: Partial<Record<string, WarningText>> = {
+  zombies: {
+    label: (h) => (h?.zombies ? `${h.zombies} zombies` : "zombies"),
+    title: "Defunct children are not being reaped. Run the runner container with an init (compose `init: true`).",
+  },
+  no_init: {
+    label: () => "no init",
+    title: "The runner is PID 1 in its container, so orphaned grandchildren of stdio servers are never reaped.",
+  },
+} satisfies Record<RunnerWarning, WarningText>;
+
+function RunnerProcess({ health, warnings }: { health?: RunnerHealth | null; warnings?: RunnerWarningCode[] }) {
+  const facts = health
+    ? [
+        health.processes != null ? `${health.processes} procs` : null,
+        health.rss_bytes != null ? fmtBytes(health.rss_bytes) : null,
+        health.open_fds != null ? `${health.open_fds} fds` : null,
+        health.uptime_s != null ? `up ${fmtUptime(health.uptime_s)}` : null,
+      ].filter(Boolean)
+    : [];
+  return (
+    <span className="fleet-process">
+      <span className={facts.length ? "mono" : "muted"}>{facts.join(" · ") || "—"}</span>
+      {(warnings ?? []).map((w) => (
+        <span key={w} className="app-pill warn" title={WARNING_TEXT[w]?.title}>
+          <Icon name="shield" size={12} />
+          {WARNING_TEXT[w]?.label(health) ?? w}
+        </span>
+      ))}
+    </span>
+  );
+}
 
 export function FleetPage() {
   const [fleet, setFleet] = useState<FleetResponse | null>(null);
@@ -74,13 +110,14 @@ export function FleetPage() {
                   <th>Heartbeat</th>
                   <th>Reconnects</th>
                   <th>Children</th>
+                  <th>Process</th>
                   <th>Drift</th>
                 </tr>
               </thead>
               <tbody>
                 {runners.length === 0 ? (
                   <tr>
-                    <td colSpan={7} className="muted">
+                    <td colSpan={8} className="muted">
                       No runners configured
                     </td>
                   </tr>
@@ -109,6 +146,9 @@ export function FleetPage() {
                       </td>
                       <td data-label="Children" className="mono">
                         {r.children}
+                      </td>
+                      <td data-label="Process">
+                        <RunnerProcess health={r.health} warnings={r.warnings} />
                       </td>
                       <td data-label="Drift">
                         {r.drift && r.drift.length > 0 ? (

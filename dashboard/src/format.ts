@@ -16,6 +16,20 @@ export function fmtTimestamp(ts: string | null | undefined): string {
   );
 }
 
+export function fmtBytes(n: number): string {
+  if (n >= 1024 ** 3) return `${(n / 1024 ** 3).toFixed(1)} GiB`;
+  if (n >= 1024 ** 2) return `${Math.floor(n / 1024 ** 2)} MiB`;
+  if (n >= 1024) return `${Math.floor(n / 1024)} KiB`;
+  return `${Math.max(0, Math.floor(n))} B`;
+}
+
+export function fmtUptime(s: number): string {
+  if (s >= 86400) return `${Math.floor(s / 86400)}d ${Math.floor((s % 86400) / 3600)}h`;
+  if (s >= 3600) return `${Math.floor(s / 3600)}h ${Math.floor((s % 3600) / 60)}m`;
+  if (s >= 60) return `${Math.floor(s / 60)}m`;
+  return `${Math.max(0, Math.floor(s))}s`;
+}
+
 /** Only allow http(s) trace deep-links from the gateway template. */
 export function traceHref(template: string, traceId: string): string | null {
   if (!/^https?:\/\//i.test(template)) return null;

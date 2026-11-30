@@ -35,7 +35,7 @@ from portunus_shared import (
     wire,
 )
 
-from . import probe, rpc
+from . import probe, proc_health, rpc
 from .children import ChildHandle, ChildTable
 from .policy import DEFAULT_POLICY_PATH
 from .spawn import Spawner
@@ -358,7 +358,17 @@ class Runner:
 
         if op == "heartbeat":
             sess.last_heartbeat = asyncio.get_running_loop().time()
-            await self._reply(sess, msg)
+            try:
+                # Inline, not to_thread: the runner forks children with preexec_fn, which is
+                # unsafe once the process has other threads.
+                health = proc_health.snapshot()
+            except Exception:  # noqa: BLE001 — a heartbeat must always be answered
+                log.warning("process health collection failed", exc_info=True)
+                health = None
+            if health is not None:
+                await self._reply(sess, msg, health=health)
+            else:
+                await self._reply(sess, msg)
         elif op == "inventory":
             async with self._reap_lock:  # never list while a reap is in progress
                 await self._reply(sess, msg, run_id=self.run_id, children=self.children.inventory())

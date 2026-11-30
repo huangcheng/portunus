@@ -30,11 +30,13 @@ class _FakeClient:
         connected: bool = False,
         regions: list[str] | None = None,
         fingerprints: dict[str, str] | None = None,
+        health: dict | None = None,
     ) -> None:
         self.site_id = site_id
         self.regions = regions or [site_id]
         self.connected = connected
         self.fingerprints = fingerprints
+        self.health = health
         self.connected_since = 100.0 if connected else None
         self.last_heartbeat_at = 110.0 if connected else None
         self.last_disconnected_at = None if connected else 90.0
@@ -111,6 +113,62 @@ async def test_fleet_reports_fingerprint_drift(db, monkeypatch):
     assert body["gateway"]["db_backend"] == "postgresql"
     assert body["gateway"]["trace_url_template"] == "https://traces.example/{trace_id}"
     assert body["runners"][0]["drift"] == ["portunus_skill_bridge"]
+
+
+async def test_fleet_flags_runner_code_that_differs_from_peers(db, monkeypatch):
+    # The gateway's own runner copy is irrelevant (it never runs it): compare runners.
+    monkeypatch.setattr(
+        "portunus_gateway.fleet.gateway_fingerprints",
+        lambda: {"portunus_runner": "gateway-image", "portunus_shared": "aaa"},
+    )
+    pool = RunnerPool()
+    for site, fp in (("vultr", "old"), ("aliyun", "new"), ("tencent", "new"), ("contabo", "new")):
+        pool.add(
+            _FakeClient(site, connected=True, fingerprints={"portunus_runner": fp, "portunus_shared": "aaa"}),
+            site_id=site,
+        )
+    body = build_fleet(pool=pool, slots=None, started_at=datetime.now(timezone.utc), database_url="sqlite:///x")
+    drift = {r["site_id"]: r["drift"] for r in body["runners"]}
+    assert drift == {"vultr": ["portunus_runner"], "aliyun": [], "tencent": [], "contabo": []}
+
+
+async def test_fleet_runner_peer_majority_ignores_disconnected(db, monkeypatch):
+    monkeypatch.setattr("portunus_gateway.fleet.gateway_fingerprints", lambda: {})
+    pool = RunnerPool()
+    # Mid-rollout: two old sites are down (fingerprints linger), one upgraded site is live.
+    for site, fp, up in (("a", "old", False), ("b", "old", False), ("c", "new", True)):
+        pool.add(_FakeClient(site, connected=up, fingerprints={"portunus_runner": fp}), site_id=site)
+    body = build_fleet(pool=pool, slots=None, started_at=datetime.now(timezone.utc), database_url="sqlite:///x")
+    assert {r["site_id"]: r["drift"] for r in body["runners"]}["c"] == []
+
+
+async def test_fleet_runner_peer_tie_flags_nobody(db, monkeypatch):
+    monkeypatch.setattr("portunus_gateway.fleet.gateway_fingerprints", lambda: {})
+    pool = RunnerPool()
+    for site, fp in (("a", "x"), ("b", "y")):
+        pool.add(_FakeClient(site, connected=True, fingerprints={"portunus_runner": fp}), site_id=site)
+    body = build_fleet(pool=pool, slots=None, started_at=datetime.now(timezone.utc), database_url="sqlite:///x")
+    assert all(r["drift"] == [] for r in body["runners"])
+
+
+async def test_fleet_runner_health_warnings(db):
+    pool = RunnerPool()
+    leaking = {"zombies": 379, "processes": 400, "runner_pid1": True, "uptime_s": 36000}
+    pool.add(_FakeClient("vultr", connected=True, health=leaking), site_id="vultr")
+    pool.add(
+        _FakeClient("tencent", connected=True, health={"zombies": 2, "processes": 6, "runner_pid1": False}),
+        site_id="tencent",
+    )
+    pool.add(_FakeClient("aliyun", connected=True), site_id="aliyun")  # older runner: no health
+    pool.add(_FakeClient("contabo", connected=False, health=leaking), site_id="contabo")
+    body = build_fleet(pool=pool, slots=None, started_at=datetime.now(timezone.utc), database_url="sqlite:///x")
+    rows = {r["site_id"]: r for r in body["runners"]}
+    assert rows["vultr"]["health"] == leaking
+    assert rows["vultr"]["warnings"] == ["zombies", "no_init"]
+    assert rows["tencent"]["warnings"] == []
+    assert rows["aliyun"]["health"] is None and rows["aliyun"]["warnings"] == []
+    # A disconnected runner's last snapshot is stale: don't present it as current.
+    assert rows["contabo"]["health"] is None and rows["contabo"]["warnings"] == []
 
 
 async def test_fleet_children_match_slots(db):

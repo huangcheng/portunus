@@ -53,12 +53,20 @@ _tool_duration = None
 _init_duration = None
 _runner_connected = None
 _preferred_miss = None
+_runner_health: dict[str, Any] = {}
+_RUNNER_HEALTH_GAUGES = {
+    "zombies": ("portunus.runner.zombies", "", "Unreaped defunct children of the runner"),
+    "processes": ("portunus.runner.processes", "", "Processes visible to the runner"),
+    "rss_bytes": ("portunus.runner.memory.rss", "By", "Runner resident memory"),
+    "open_fds": ("portunus.runner.open_fds", "", "Runner open file descriptors"),
+}
 
 
 def setup_telemetry(*, service_version: str | None = None) -> None:
     """Install TracerProvider / MeterProvider. Idempotent. Safe with export unset."""
     global _configured, _tracer, _meter
     global _op_duration, _tool_duration, _init_duration, _runner_connected, _preferred_miss
+    global _runner_health
     if _configured:
         return
 
@@ -129,10 +137,15 @@ def setup_telemetry(*, service_version: str | None = None) -> None:
             "portunus.schedule.preferred_miss",
             description="Starts scheduled outside preferred regions",
         )
+        _runner_health = {
+            field: _meter.create_gauge(name, unit=unit, description=desc)
+            for field, (name, unit, desc) in _RUNNER_HEALTH_GAUGES.items()
+        }
     except Exception:
         log.warning("telemetry instrument setup failed; tracing ids still work", exc_info=True)
         _op_duration = _tool_duration = _init_duration = None
         _runner_connected = _preferred_miss = None
+        _runner_health = {}
     _configured = True
 
 
@@ -252,6 +265,17 @@ def set_runner_connected(site_id: str, connected: int) -> None:
     _runner_connected.set(connected, {ATTR_SITE_ID: site_id})
 
 
+def set_runner_health(site_id: str, health: Mapping[str, Any]) -> None:
+    """Export one runner's health; absent fields (and ``{}`` on disconnect) export 0."""
+    # Heartbeats can precede the lifespan's versioned setup_telemetry; never configure here.
+    if not _configured:
+        return
+    for field, gauge in _runner_health.items():
+        v = health.get(field)
+        ok = isinstance(v, int) and not isinstance(v, bool)
+        gauge.set(v if ok else 0, {ATTR_SITE_ID: site_id})
+
+
 # Re-export for callers that need SpanKind without a second import.
 __all__ = [
     "ATTR_COLD_START",
@@ -275,6 +299,7 @@ __all__ = [
     "record_preferred_miss",
     "record_tool_duration",
     "set_runner_connected",
+    "set_runner_health",
     "set_span_error",
     "setup_telemetry",
     "start_span",

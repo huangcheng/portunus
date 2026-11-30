@@ -50,6 +50,7 @@ class FakeRunnerServer:
         self.current: asyncio.StreamWriter | None = None
         self.respond = True
         self.heartbeat_replies = True
+        self.heartbeat_fields: dict = {}
         self.children: list[dict] = []
         self._server: asyncio.AbstractServer | None = None
         self._tasks: set[asyncio.Task] = set()
@@ -107,7 +108,7 @@ class FakeRunnerServer:
         op = msg["op"]
         if op == "heartbeat":
             if self.heartbeat_replies:
-                await self.send(self.reply(msg))
+                await self.send(self.reply(msg, **self.heartbeat_fields))
         elif not self.respond:
             return
         elif op == "inventory":
@@ -280,6 +281,43 @@ async def test_missing_heartbeat_reply_drops_connection(sock_path):
         await _wait(lambda: c.conn_seq >= 1 and not c.connected, timeout=2)
         srv.heartbeat_replies = True
         await _wait(lambda: c.connected and c.conn_seq >= 2)
+    await srv.close()
+
+
+async def test_heartbeat_health_is_kept_and_sanitized(sock_path):
+    seen: list[dict] = []
+    srv = FakeRunnerServer(sock_path)
+    srv.heartbeat_fields = {
+        "health": {
+            "zombies": 379,
+            "processes": 400,
+            "rss_bytes": 1024,
+            "runner_pid1": True,
+            "uptime_s": True,  # bool is not a count
+            "open_fds": -1,
+            "argv": ["leak"],  # unknown fields are dropped
+        }
+    }
+    await srv.start()
+    c = make_client(sock_path, heartbeat_s=0.05)
+    c.on_health = seen.append
+    async with running(c):
+        await c.wait_connected(2)
+        assert c.health is None  # nothing until the first heartbeat
+        await _wait(lambda: c.health is not None)
+        assert c.health == {"zombies": 379, "processes": 400, "rss_bytes": 1024, "runner_pid1": True}
+        assert seen and seen[-1] == c.health
+    await srv.close()
+
+
+async def test_heartbeat_without_health_keeps_none(sock_path):
+    srv = FakeRunnerServer(sock_path)
+    await srv.start()
+    async with running(make_client(sock_path, heartbeat_s=0.05)) as c:
+        await c.wait_connected(2)
+        await _wait(lambda: any(f["op"] == "heartbeat" for f in srv.frames))
+        await asyncio.sleep(0.1)
+        assert c.health is None and c.connected
     await srv.close()
 
 

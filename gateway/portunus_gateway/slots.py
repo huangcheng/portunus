@@ -157,8 +157,16 @@ class SlotManager:
             self.publish_runner_gauges()
             await self.sync_with_runner(site())
 
+        def on_health(health: dict[str, Any]) -> None:
+            from . import telemetry as tel
+
+            sid = site()
+            if sid is not None:
+                tel.set_runner_health(sid, health)
+
         async def on_disconnected() -> None:
             self.publish_runner_gauges()
+            on_health({})  # a gone runner's last sample must not keep exporting
 
         def on_exited(child_id: str) -> bool:
             return self.on_child_exited(child_id, site_id=site())
@@ -166,6 +174,7 @@ class SlotManager:
         client.on_connected = on_connected
         client.on_disconnected = on_disconnected
         client.on_child_exited = on_exited
+        client.on_health = on_health
         # Initial gauges are published from the app lifespan after setup_telemetry
         # (service.version). Calling set_runner_connected here would configure OTel
         # without that attribute and make the later versioned setup a no-op.

@@ -252,6 +252,18 @@ export type CreateServerBody = {
   recipe_slug?: string;
 };
 
+export type RunnerHealth = {
+  uptime_s?: number;
+  processes?: number;
+  zombies?: number;
+  rss_bytes?: number;
+  open_fds?: number;
+};
+
+export type RunnerWarning = "zombies" | "no_init";
+// Known codes keep autocomplete; newer gateways may send codes this build does not know.
+export type RunnerWarningCode = RunnerWarning | (string & {});
+
 export type FleetResponse = {
   gateway: {
     version: string;
@@ -274,6 +286,8 @@ export type FleetResponse = {
     children: number;
     fingerprints?: Record<string, string> | null;
     drift?: string[] | null;
+    health?: RunnerHealth | null;
+    warnings?: RunnerWarningCode[];
   }>;
   children: Array<{
     child_id: string;

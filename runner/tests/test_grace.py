@@ -214,6 +214,16 @@ async def test_heartbeats_keep_connection_alive(make_server, sock_path):
     c.close()
 
 
+async def test_heartbeat_reply_carries_process_health(make_server, sock_path):
+    await make_server()
+    c = await connect(sock_path)
+    await c.hello()
+    ack = await c.call(wire.heartbeat(request_id=_rid(), token=TOKEN, **c.ids()))
+    assert ack["ok"] is True
+    assert isinstance(ack["health"]["uptime_s"], int)
+    c.close()
+
+
 async def test_same_epoch_reconnect_disarms_grace(make_server, sock_path):
     srv = await make_server(grace_s=0.5)
     c = await connect(sock_path, epoch="E1")

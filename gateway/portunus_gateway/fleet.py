@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import importlib
 import os
 import time
 from datetime import datetime, timezone
@@ -30,23 +31,44 @@ def gateway_fingerprints() -> dict[str, str]:
     if _GATEWAY_FPS is not None:
         return dict(_GATEWAY_FPS)
     out: dict[str, str] = {}
-    try:
-        import portunus_shared
-
-        out["portunus_shared"] = package_fingerprint(
-            Path(portunus_shared.__file__).resolve().parent
-        )
-    except OSError:
-        pass
-    try:
-        import portunus_skill_bridge
-
-        out["portunus_skill_bridge"] = package_fingerprint(
-            Path(portunus_skill_bridge.__file__).resolve().parent
-        )
-    except OSError:
-        pass
+    for name in _DRIFT_PACKAGES:
+        try:
+            mod = importlib.import_module(name)
+            out[name] = package_fingerprint(Path(mod.__file__).resolve().parent)
+        except (ImportError, OSError, TypeError):
+            pass
     _GATEWAY_FPS = dict(out)
+    return out
+
+
+# Packages the gateway itself runs: a runner copy that differs is stale.
+_DRIFT_PACKAGES = ("portunus_shared", "portunus_skill_bridge")
+# The gateway never runs runner code (its image copy can lag), so runners are compared
+# with each other instead: a fingerprint held by fewer runners than the majority is stale.
+_PEER_DRIFT_PACKAGE = "portunus_runner"
+
+
+def _peer_majority(fps_by_site: list[dict[str, str] | None], name: str) -> str | None:
+    counts: dict[str, int] = {}
+    for fps in fps_by_site:
+        if isinstance(fps, dict) and isinstance(fps.get(name), str):
+            counts[fps[name]] = counts.get(fps[name], 0) + 1
+    ranked = sorted(counts.values(), reverse=True)
+    if not ranked or (len(ranked) > 1 and ranked[0] == ranked[1]):
+        return None  # no runners, or a tie: no basis to call either side stale
+    return max(counts, key=lambda k: counts[k])
+# Brief direct-child zombies are normal (asyncio reaps on exit); a pile is a reaping fault.
+ZOMBIE_WARN = 10
+
+
+def runner_warnings(health: dict[str, Any] | None) -> list[str]:
+    if not health:
+        return []
+    out: list[str] = []
+    if int(health.get("zombies") or 0) >= ZOMBIE_WARN:
+        out.append("zombies")
+    if health.get("runner_pid1") is True:
+        out.append("no_init")
     return out
 
 
@@ -96,17 +118,29 @@ def build_fleet(
                 }
             )
 
+    entries = list(pool._entries)  # noqa: SLF001 — fleet needs every configured site
+    # Fingerprints survive disconnects; only live runners say what code is running now.
+    runner_majority = _peer_majority(
+        [getattr(e.client, "fingerprints", None) for e in entries if e.connected],
+        _PEER_DRIFT_PACKAGE,
+    )
     runners: list[dict[str, Any]] = []
-    for entry in pool._entries:  # noqa: SLF001 — fleet needs every configured site
+    for entry in entries:
         client = entry.client
         fps = getattr(client, "fingerprints", None)
         drift = None
         if isinstance(fps, dict):
             drift = [
                 name
-                for name in ("portunus_shared", "portunus_skill_bridge")
+                for name in _DRIFT_PACKAGES
                 if name in gw_fps and name in fps and fps[name] != gw_fps[name]
             ]
+            mine = fps.get(_PEER_DRIFT_PACKAGE)
+            if runner_majority is not None and mine is not None and mine != runner_majority:
+                drift.insert(0, _PEER_DRIFT_PACKAGE)
+        health = getattr(client, "health", None)
+        if not isinstance(health, dict) or not entry.connected:
+            health = None
         site = entry.site_id
         runners.append(
             {
@@ -136,6 +170,8 @@ def build_fleet(
                 "children": child_counts.get(site, 0),
                 "fingerprints": fps,
                 "drift": drift,
+                "health": health,
+                "warnings": runner_warnings(health),
             }
         )
 

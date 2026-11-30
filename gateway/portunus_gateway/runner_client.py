@@ -86,6 +86,24 @@ def _fleet_from_hello(reply: dict) -> tuple[str, list[str], str | None, int | No
     return site_id, regions, egress_class, capacity
 
 
+_HEALTH_COUNTERS = ("uptime_s", "processes", "zombies", "rss_bytes", "open_fds")
+
+
+def _health_from_reply(reply: dict) -> dict[str, Any] | None:
+    """Known process-health fields off a heartbeat reply; older runners send none."""
+    raw = reply.get("health")
+    if not isinstance(raw, dict):
+        return None
+    out: dict[str, Any] = {}
+    for name in _HEALTH_COUNTERS:
+        v = raw.get(name)
+        if isinstance(v, int) and not isinstance(v, bool) and v >= 0:
+            out[name] = v
+    if isinstance(raw.get("runner_pid1"), bool):
+        out["runner_pid1"] = raw["runner_pid1"]
+    return out or None
+
+
 class RunnerRequestError(PortunusError):
     """A runner request failed.
 
@@ -245,6 +263,9 @@ class RunnerClient:
         self.last_heartbeat_at: float | None = None
         self.last_disconnected_at: float | None = None
         self.reconnects: int = 0
+        # Latest runner process health (heartbeat reply); None until the first heartbeat.
+        self.health: dict[str, Any] | None = None
+        self.on_health: Callable[[dict[str, Any]], None] | None = None
         self._conn: _Conn | None = None
         self._pending: dict[str, asyncio.Future] = {}
         self._task: asyncio.Task | None = None
@@ -494,6 +515,7 @@ class RunnerClient:
             self.reconnects += 1
         self.connected_since = now
         self.last_heartbeat_at = now
+        self.health = None
         self.conn_seq += 1
         conn = _Conn(writer, conn_id, self.conn_seq)
         self._conn = conn
@@ -535,13 +557,21 @@ class RunnerClient:
         while True:
             await asyncio.sleep(self.heartbeat_s)
             try:
-                await self.request(
+                reply = await self.request(
                     "heartbeat", timeout=self.heartbeat_s * 2, conn_seq=conn.seq
                 )
                 self.last_heartbeat_at = asyncio.get_running_loop().time()
             except RunnerRequestError:
                 conn.abort()  # reader sees EOF and reconnects
                 return
+            health = _health_from_reply(reply) if isinstance(reply, dict) else None
+            if health is not None:
+                self.health = health
+                if self.on_health is not None:
+                    try:
+                        self.on_health(health)
+                    except Exception:
+                        log.exception("on_health failed")
 
     async def _read_loop(self, conn: _Conn, reader: asyncio.StreamReader) -> None:
         while True:
