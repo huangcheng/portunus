@@ -22,25 +22,19 @@ ssh "$GATEWAY" "docker cp $STACK/packages/portunus_skill_bridge/. \
   docker restart portunus-portunus-1"
 ```
 
-Runners (**required** after any `portunus_skill_bridge` or `session.py` change):
+Runners (**required** after any `portunus_runner`, `portunus_shared` or `portunus_skill_bridge` change):
 
 ```bash
-RUNNERS="runner-a runner-b"   # your SSH aliases
-for site in $RUNNERS; do
-  rsync -az --exclude '__pycache__' --exclude '*.pyc' --exclude '.venv' --exclude 'tests' \
-    "$ROOT/packages/portunus_skill_bridge/" "$site:/tmp/portunus-patch/skill_bridge/"
-  # plus session.py / skill tree as needed
-  ssh "$site" 'C=portunus-portunus-runner-1
-    docker cp /tmp/portunus-patch/skill_bridge/. "$C:/app/packages/portunus_skill_bridge/"
-    docker restart "$C"'
-done
+deploy/fleet-runner-code.sh runner-a runner-b   # your SSH aliases
 ```
+
+It rsyncs the three packages to `/opt/stacks/portunus/runner-overlay/` on each host and restarts the runner. `docker-compose.runner.yml` bind-mounts that overlay (and `/var/lib/portunus/vendor-bin` for vendor CLIs), so `docker compose up -d` recreates keep the code. Never `docker cp` code into a runner: it is lost on the next recreate.
 
 json_cli skill trees → every runner host at `/var/lib/portunus/skills/<dir>` (and empty state dir under `/var/lib/portunus/skill-state/<slug>`).
 
 Or kick **Sync fleet** (Workflows page / `POST /api/fleet/providers-update` → always-on `fleet-providers-update`): rclone → skill trees → vendor CLIs discovered from `cli.provision` in skill-bridge manifests → `portunus_skill_bridge` into each runner.
 
-Absolute-path CLIs **and** Node wrappers with a sidecar binary must declare `cli.provision` (`github_release` or `http_file`) so sync installs into runner containers — do not rely on runtime `npx` or a binary that exists only on the host (Contabo `/usr/local/bin` is invisible inside Docker until provision/`docker cp`).
+Absolute-path CLIs **and** Node wrappers with a sidecar binary must declare `cli.provision` (`github_release` or `http_file`) so sync installs them for the runner — do not rely on runtime `npx` or a binary that exists only on the host (Contabo `/usr/local/bin` is invisible inside Docker). Sync stores `/usr/local/bin/<x>` dests at `/var/lib/portunus/vendor-bin/<x>` on the host; the runner symlinks them back on start.
 
 Dashboard: `cd dashboard && npm run build`, then rsync `dist/` (and `public/icons/apps/` if icons are not already in the build output).
 

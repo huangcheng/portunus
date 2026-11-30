@@ -176,6 +176,123 @@ def test_provision_requires_absolute_dest():
         )
 
 
+@pytest.mark.parametrize(
+    "dest",
+    [
+        "/opt/bin/x",
+        "/usr/local/bin/sub/x",
+        "/usr/local/bin/",
+        "/var/lib/portunus/cache/x",
+        "/var/lib/portunus/skill-state/x",
+        "/var/lib/portunus/skills/../x",
+        "/var/lib/portunus/skills/x/",
+        "/var/lib/portunus/skills/",
+        "/usr/local/bin/.",
+        "/usr/local/bin/x'y",
+    ],
+)
+def test_provision_dest_must_survive_runner_recreate(dest):
+    from portunus_skill_bridge.manifest import Manifest
+
+    with pytest.raises(Exception, match="install path"):
+        Manifest.model_validate(
+            {
+                "name": "x",
+                "backend": "json_cli",
+                "cli": {
+                    "command": ["node", "scripts/x.cjs"],
+                    "provision": {
+                        "kind": "http_file",
+                        "url": "https://example.com/bin/{arch}",
+                        "sha512": "a" * 128,
+                        "dest": dest,
+                    },
+                },
+                "tools": [{"name": "t", "description": "d", "cli": "t"}],
+            }
+        )
+
+
+def test_host_install_path():
+    from portunus_skill_bridge.provision_paths import host_install_path
+
+    assert host_install_path("/usr/local/bin/x") == "/var/lib/portunus/vendor-bin/x"
+    assert host_install_path("/var/lib/portunus/skills/h/bin") == "/var/lib/portunus/skills/h/bin"
+    assert host_install_path("/opt/x") is None
+
+
+def test_absolute_command_head_must_survive_recreate_when_dest_differs():
+    from portunus_skill_bridge.manifest import Manifest
+
+    with pytest.raises(Exception, match="command\\[0\\]"):
+        Manifest.model_validate(
+            {
+                "name": "x",
+                "backend": "json_cli",
+                "cli": {
+                    "command": ["/opt/tool"],
+                    "provision": {
+                        "kind": "http_file",
+                        "url": "https://example.com/bin/{arch}",
+                        "sha512": "a" * 128,
+                        "dest": "/usr/local/bin/tool",
+                    },
+                },
+                "tools": [{"name": "t", "description": "d", "cli": "t"}],
+            }
+        )
+
+
+def test_linked_command_head_must_match_dest_host_path():
+    from portunus_skill_bridge.manifest import Manifest
+
+    with pytest.raises(Exception, match="would not be linked"):
+        Manifest.model_validate(
+            {
+                "name": "x",
+                "backend": "json_cli",
+                "cli": {
+                    "command": ["/usr/local/bin/x"],
+                    "provision": {
+                        "kind": "http_file",
+                        "url": "https://example.com/bin/{arch}",
+                        "sha512": "a" * 128,
+                        "dest": "/var/lib/portunus/skills/s/x",
+                    },
+                },
+                "tools": [{"name": "t", "description": "d", "cli": "t"}],
+            }
+        )
+
+
+def test_skill_state_is_not_an_install_path():
+    from portunus_skill_bridge.provision_paths import host_install_path
+
+    assert host_install_path("/var/lib/portunus/skill-state/x") is None
+
+
+def test_provision_dest_from_absolute_command_is_checked():
+    from portunus_skill_bridge.manifest import Manifest
+
+    with pytest.raises(Exception, match="install path"):
+        Manifest.model_validate(
+            {
+                "name": "x",
+                "backend": "json_cli",
+                "cli": {
+                    "command": ["/opt/bin/x"],
+                    "provision": {
+                        "kind": "github_release",
+                        "repo": "o/x",
+                        "tag": "v1",
+                        "asset": "x-{arch}.tar.gz",
+                    },
+                },
+                "tools": [{"name": "t", "description": "d", "cli": "t"}],
+            }
+        )
+
+
 def test_http_file_provision_with_node_wrapper():
     from portunus_skill_bridge.manifest import Manifest
 

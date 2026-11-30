@@ -22,6 +22,9 @@
 #   PORTUNUS_VENDOR_CLI_CACHE Writable dir for cubox-cli etc.
 #   (no version override: each manifest's cli.provision.tag wins)
 #   PORTUNUS_RUNNER_CONTAINER Override runner container name on each host
+#   PORTUNUS_RUNNER_OVERLAY   Host dir the runner bind-mounts code from
+#                             (default /opt/stacks/portunus/runner-overlay; must match
+#                             the ./runner-overlay sources in docker-compose.runner.yml)
 #   PORTUNUS_STATE_UID        Skill-state owner uid (fleet-skills.sh)
 set -euo pipefail
 
@@ -30,7 +33,6 @@ ROOT="$(cd "$HERE/.." && pwd)"
 SSH_OPTS=(-o ConnectTimeout=15 -o BatchMode=yes)
 COMPONENTS="rclone,skills,clis,himalaya,skill_bridge"
 FROM=""
-
 while [[ $# -gt 0 ]]; do
   case "$1" in
     --components)
@@ -91,6 +93,25 @@ done
   echo "no components selected" >&2
   exit 2
 }
+# Overlay/container env only matter for skill_bridge (after --help / component parse).
+if [[ "$want_bridge" -eq 1 ]]; then
+  if [[ ! -r "$HERE/lib/runner-overlay.sh" ]]; then
+    echo "missing $HERE/lib/runner-overlay.sh: re-sync deploy/ (with deploy/lib) to this host" >&2
+    exit 2
+  fi
+  # shellcheck source=deploy/lib/runner-overlay.sh
+  source "$HERE/lib/runner-overlay.sh"
+  RUNNER_OVERLAY="${PORTUNUS_RUNNER_OVERLAY:-$DEFAULT_RUNNER_OVERLAY}"
+  RUNNER_OVERLAY="${RUNNER_OVERLAY%/}"
+  overlay_path_ok "$RUNNER_OVERLAY" || {
+    echo "PORTUNUS_RUNNER_OVERLAY must be an absolute path of [A-Za-z0-9._/-] without .." >&2
+    exit 2
+  }
+  container_name_ok "${PORTUNUS_RUNNER_CONTAINER:-}" || {
+    echo "PORTUNUS_RUNNER_CONTAINER must be a container name" >&2
+    exit 2
+  }
+fi
 
 # Prefer a writable cache when deploy/ is mounted read-only (Temporal worker).
 if [[ -z "${PORTUNUS_RCLONE_CACHE:-}" ]]; then
@@ -195,49 +216,22 @@ if [[ "$want_himalaya" -eq 1 ]]; then
   run_component himalaya st_himalaya bash "$HERE/provision-himalaya-shim.sh" "${himalaya_hosts[@]}"
 fi
 
-resolve_skill_bridge_src() {
-  if [[ -n "${PORTUNUS_SKILL_BRIDGE_SRC:-}" && -d "${PORTUNUS_SKILL_BRIDGE_SRC}" ]]; then
-    echo "$PORTUNUS_SKILL_BRIDGE_SRC"
-    return 0
-  fi
-  local cand
-  for cand in "$ROOT/packages/portunus_skill_bridge" /app/packages/portunus_skill_bridge; do
-    if [[ -d "$cand" ]]; then
-      echo "$cand"
-      return 0
+sync_skill_bridge_host() {
+  local host="$1" src target="" name tgt entry
+  src="$(resolve_skill_bridge_src "$ROOT")" || { echo "missing portunus_skill_bridge package" >&2; return 1; }
+  for entry in "${RUNNER_CODE_PACKAGES[@]}"; do
+    IFS='|' read -r name tgt <<<"$entry"
+    if [[ "$name" == portunus_skill_bridge ]]; then
+      target="$tgt"
+      break
     fi
   done
-  return 1
-}
-
-sync_skill_bridge_host() {
-  local host="$1"
-  local src
-  src="$(resolve_skill_bridge_src)" || { echo "missing portunus_skill_bridge package" >&2; return 1; }
-  local remote_tmp="/tmp/portunus-patch/skill_bridge"
+  [[ -n "$target" ]] || { echo "portunus_skill_bridge missing from RUNNER_CODE_PACKAGES" >&2; return 1; }
   echo "  skill_bridge → $host"
-  ssh "${SSH_OPTS[@]}" "$host" "mkdir -p '$remote_tmp'" || return 1
-  rsync -az --delete \
-    --exclude '__pycache__' --exclude '*.pyc' --exclude '.venv' --exclude 'tests' \
-    -e "ssh ${SSH_OPTS[*]}" \
-    "$src/" "$host:$remote_tmp/" || return 1
-  # Prefer explicit container name; else first running *portunus*runner* name.
-  # Interpolate override — ssh does not forward local PORTUNUS_RUNNER_CONTAINER.
-  local runner_override
-  runner_override="$(printf '%q' "${PORTUNUS_RUNNER_CONTAINER:-}")"
-  ssh "${SSH_OPTS[@]}" "$host" "set -e
-    C=$runner_override
-    if [[ -z \"\$C\" ]]; then
-      C=\$(docker ps --format '{{.Names}}' 2>/dev/null | grep -E 'portunus.*runner' | head -1 || true)
-    fi
-    if [[ -z \"\$C\" ]]; then
-      echo 'FAIL: no runner container (set PORTUNUS_RUNNER_CONTAINER)' >&2
-      exit 1
-    fi
-    docker cp '$remote_tmp'/. \"\$C:/app/packages/portunus_skill_bridge/\"
-    docker restart \"\$C\" >/dev/null
-    echo OK:skill_bridge:\$C
-  "
+  # The runner bind-mounts the overlay (docker-compose.runner.yml), so it survives a recreate.
+  overlay_sync "$host" "$RUNNER_OVERLAY" portunus_skill_bridge "$src" || return 1
+  runner_restart "$host" "${PORTUNUS_RUNNER_CONTAINER:-}" \
+    "$target=$RUNNER_OVERLAY/portunus_skill_bridge"
 }
 
 if [[ "$want_bridge" -eq 1 ]]; then

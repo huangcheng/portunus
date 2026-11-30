@@ -51,6 +51,8 @@ COPY runner runner
 COPY gateway gateway
 COPY deploy/fleet-skills.sh deploy/fleet-skills.sh
 COPY deploy/fleet-providers-update.sh deploy/fleet-providers-update.sh
+COPY deploy/lib deploy/lib
+COPY deploy/fleet-runner-code.sh deploy/fleet-runner-code.sh
 COPY deploy/provision-rclone-shim.sh deploy/provision-rclone-shim.sh
 COPY deploy/provision-himalaya-shim.sh deploy/provision-himalaya-shim.sh
 COPY deploy/provision-vendor-clis.sh deploy/provision-vendor-clis.sh
@@ -60,7 +62,7 @@ COPY deploy/himalaya-shim/run deploy/himalaya-shim/run
 COPY deploy/himalaya-shim/himalaya_config.py deploy/himalaya-shim/himalaya_config.py
 RUN chmod 755 deploy/fleet-skills.sh deploy/fleet-providers-update.sh \
       deploy/provision-rclone-shim.sh deploy/provision-himalaya-shim.sh \
-      deploy/provision-vendor-clis.sh \
+      deploy/provision-vendor-clis.sh deploy/fleet-runner-code.sh \
       deploy/discover-vendor-clis.py deploy/rclone-shim/shim \
       deploy/himalaya-shim/run
 # Re-declare so this layer sees the index (ARG scope is per-stage otherwise).

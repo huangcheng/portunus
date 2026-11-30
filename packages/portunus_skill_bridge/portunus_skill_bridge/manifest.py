@@ -12,6 +12,8 @@ from urllib.parse import urlsplit
 import yaml
 from pydantic import BaseModel, Field, ValidationInfo, field_validator, model_validator
 
+from .provision_paths import LINKED_DIR, MOUNTED_DIRS, host_install_path
+
 
 def validate_input_field_name(name: str) -> None:
     """Reject manifest input keys that ``inspect.Parameter`` or ``create_model`` cannot use."""
@@ -393,6 +395,25 @@ class CliSpec(BaseModel):
                     "cli.provision needs an absolute install path "
                     "(command[0] absolute, or provision.dest)"
                 )
+            if host_install_path(dest) is None:
+                raise ValueError(
+                    f"cli.provision install path {dest!r} must be {LINKED_DIR}<name> "
+                    f"or a file under one of {', '.join(MOUNTED_DIRS)}"
+                )
+            # Sidecar installs: command[0] is what the runner execs and must also survive a recreate.
+            if head.startswith("/") and head != dest:
+                head_host = host_install_path(head)
+                if head_host is None:
+                    raise ValueError(
+                        f"cli.command[0]={head!r} is absolute and differs from provision.dest; "
+                        f"it must be {LINKED_DIR}<name> or a file under one of "
+                        f"{', '.join(MOUNTED_DIRS)} (or match dest)"
+                    )
+                # A /usr/local/bin/<x> head is only reachable via the vendor-bin link for dest.
+                if head.startswith(LINKED_DIR) and head_host != host_install_path(dest):
+                    raise ValueError(
+                        f"cli.command[0]={head!r} would not be linked from provision.dest={dest!r}"
+                    )
         return self
 
 

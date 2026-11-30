@@ -5,6 +5,9 @@ Scans packages/portunus_skill_bridge/manifests/*.yaml (or PORTUNUS_SKILL_BRIDGE_
 for ``cli.provision`` and prints one JSON object per line for provision-vendor-clis.sh.
 
 No hardcoded app list — adding ``cli.provision`` to a manifest is enough for sync.
+
+Needs the portunus_skill_bridge package (this checkout or /app/packages) for the
+install-path rule; PyYAML is only a fallback for parsing manifests.
 """
 
 from __future__ import annotations
@@ -45,12 +48,24 @@ def _emit(rec: dict) -> None:
 def main() -> int:
     # Prefer packaged loader (validates schema); fall back to PyYAML if unavailable.
     root = Path(__file__).resolve().parent.parent
-    for extra in (
-        root / "packages" / "portunus_skill_bridge",
-        Path("/app/packages/portunus_skill_bridge"),
-    ):
+    extras: list[Path] = []
+    env_src = os.environ.get("PORTUNUS_SKILL_BRIDGE_SRC", "").strip()
+    if env_src:
+        extras.append(Path(env_src))
+    extras.extend(
+        (
+            root / "packages" / "portunus_skill_bridge",
+            Path("/app/packages/portunus_skill_bridge"),
+        )
+    )
+    for extra in reversed(extras):  # insert(0) reverses: keep env > checkout > image
         if extra.is_dir() and str(extra) not in sys.path:
             sys.path.insert(0, str(extra))
+    try:
+        from portunus_skill_bridge.provision_paths import host_install_path
+    except ImportError as e:
+        print(f"discover-vendor-clis: cannot import portunus_skill_bridge: {e}", file=sys.stderr)
+        return 2
     try:
         from portunus_skill_bridge.manifest import load_manifest
     except ImportError:
@@ -178,6 +193,14 @@ def main() -> int:
         if rec["dest"] in seen_dest:
             print(f"skip {path.name}: duplicate dest {rec['dest']}", file=sys.stderr)
             continue
+        host_dest = host_install_path(str(rec["dest"]))
+        if host_dest is None:
+            print(
+                f"skip {path.name}: dest {rec['dest']} is not visible to a recreated runner",
+                file=sys.stderr,
+            )
+            continue
+        rec["host_dest"] = host_dest
         seen_dest.add(rec["dest"])
         _emit(rec)
     return 0

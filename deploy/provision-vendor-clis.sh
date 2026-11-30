@@ -1,9 +1,9 @@
 #!/usr/bin/env bash
 # Install vendor CLIs discovered from skill-bridge manifests (cli.provision).
 #
-# Ops host downloads (GitHub); each runner container gets binaries at the
-# absolute paths declared in manifests. No per-app edits here — add
-# ``cli.provision`` to a manifest and the next fleet sync picks it up.
+# Ops host downloads (GitHub); each runner sees binaries at the absolute paths
+# declared in manifests. No per-app edits here — add ``cli.provision`` to a
+# manifest and the next fleet sync picks it up.
 #
 #   deploy/provision-vendor-clis.sh [user@]host [...]
 #
@@ -217,19 +217,31 @@ _install_archive_member() {
 
 resolve_runner() {
   local host="$1"
-  local override="${PORTUNUS_RUNNER_CONTAINER:-}"
-  # Interpolate override into the remote command — ssh does not forward local env.
-  ssh "${SSH_OPTS[@]}" "$host" "set -e
-    C=$(printf '%q' "$override")
-    if [[ -z \"\$C\" ]]; then
-      C=\$(docker ps --format '{{.Names}}' 2>/dev/null | grep -E 'portunus.*runner' | head -1 || true)
-    fi
-    if [[ -z \"\$C\" ]]; then
-      echo 'FAIL: no runner container (set PORTUNUS_RUNNER_CONTAINER)' >&2
-      exit 1
-    fi
-    printf '%s' \"\$C\"
-  "
+  # Empty result means host-only install (no runner yet). docker/ps failures are hard errors.
+  # bash -s: the remote login shell may be zsh (no mapfile).
+  ssh "${SSH_OPTS[@]}" "$host" "bash -s -- $(printf '%q' "${PORTUNUS_RUNNER_CONTAINER:-}")" <<'REMOTE'
+set -euo pipefail
+C=$1
+if [[ -n "$C" ]]; then
+  if ! docker inspect -f '{{.Id}}' "$C" >/dev/null 2>&1; then
+    echo "FAIL: PORTUNUS_RUNNER_CONTAINER=$C not found on this host" >&2
+    exit 1
+  fi
+else
+  # Running only: a stopped runner gets the link from vendor_bin at its next start.
+  if ! ps_out=$(docker ps --format '{{.Names}}'); then
+    echo 'FAIL: docker ps failed on this host; is docker reachable?' >&2
+    exit 1
+  fi
+  mapfile -t found < <(grep -E 'portunus.*runner' <<<"$ps_out" || true)
+  if [[ ${#found[@]} -gt 1 ]]; then
+    echo "several running runner containers (${found[*]}); set PORTUNUS_RUNNER_CONTAINER" >&2
+    exit 1
+  fi
+  C=${found[0]:-}
+fi
+printf '%s' "$C"
+REMOTE
 }
 
 fail=0
@@ -271,6 +283,7 @@ def q(k):
 print(
     "name="+q("name"),
     "dest="+q("dest"),
+    "host_dest="+q("host_dest"),
     "kind="+q("kind"),
     "repo="+q("repo"),
     "tag="+q("tag"),
@@ -328,23 +341,55 @@ print(
         continue
         ;;
     esac
+    # Binaries live on the host so a container recreate keeps them. Discovery maps dest
+    # to host_dest (portunus_skill_bridge.provision_paths): /usr/local/bin/<x> goes to
+    # /var/lib/portunus/vendor-bin/<x>, which portunus_runner.vendor_bin links on start.
+    if [[ -z "$host_dest" ]]; then
+      echo "FAIL: $name has no host_dest (stale discover-vendor-clis.py?)" >&2
+      fail=1
+      continue
+    fi
     if ! rsync -az -e "ssh ${SSH_OPTS[*]}" "$cache_bin" "$host:$remote_tmp/$binary"; then
       echo "FAIL: upload $name to $host" >&2
       fail=1
       continue
     fi
     if ! ssh "${SSH_OPTS[@]}" "$host" "set -e
-      docker cp '$remote_tmp/$binary' '$runner:$dest'
-      docker exec '$runner' chmod 755 '$dest'
-      docker exec '$runner' test -x '$dest'
+      install -D -m 755 '$remote_tmp/$binary' '$host_dest'
+      # A running runner gets the binary now; otherwise vendor_bin links it at start.
+      if [ -n '$runner' ]; then
+        running=\$(docker inspect -f '{{.State.Running}}' '$runner' 2>/dev/null || echo false)
+        if [ \"\$running\" = true ]; then
+          if ! docker exec '$runner' test -x '$host_dest'; then
+            echo 'runner does not mount $host_dest (update docker-compose.runner.yml)' >&2
+            exit 1
+          fi
+          if [ '$host_dest' != '$dest' ]; then
+            if docker exec '$runner' python -c 'import portunus_runner.vendor_bin' >/dev/null 2>&1; then
+              docker exec '$runner' python -m portunus_runner.vendor_bin
+            elif ! docker exec '$runner' test -e '$dest'; then
+              # Runner code predates vendor_bin: link directly (never over an existing file).
+              docker exec '$runner' ln -s '$host_dest' '$dest'
+            fi
+            # vendor_bin skips names that would shadow an image tool; surface that here.
+            resolved=\$(docker exec '$runner' readlink -f '$dest' || true)
+            if [ \"\$resolved\" != '$host_dest' ]; then
+              echo \"$dest resolves to '\$resolved', not $host_dest (shadowed by an image tool?)\" >&2
+              exit 1
+            fi
+          fi
+        else
+          echo \"NOTE: $runner is not running; binary on host, vendor_bin will link at start\"
+        fi
+      fi
       # Writable HOME/STATE_DIR for Go CLIs (drop-privs child uid).
       state='/var/lib/portunus/skill-state/$name'
       mkdir -p \"\$state\"
       chown ${PORTUNUS_STATE_UID:-10001}:${PORTUNUS_STATE_UID:-10001} \"\$state\" 2>/dev/null || true
       chmod 700 \"\$state\"
-      echo OK:$name:$runner
+      echo OK:$name:${runner:-host-only}
     "; then
-      echo "FAIL: install $name into $runner on $host" >&2
+      echo "FAIL: install $name on $host" >&2
       fail=1
       continue
     fi

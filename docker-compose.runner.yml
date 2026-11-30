@@ -7,6 +7,9 @@ services:
     restart: unless-stopped
     user: "0:0"
     network_mode: host
+    # Some images carry the gateway's HTTP healthcheck, which a runner never answers.
+    healthcheck:
+      disable: true
     env_file: runner.env
     environment:
       PORTUNUS_SOCKET: /run/portunus/runner.sock
@@ -14,10 +17,37 @@ services:
       PORTUNUS_POLICY: /etc/portunus/runner-policy.json
       PORTUNUS_DROP_PRIVS: "0"
       PORTUNUS_GATEWAY_UID: "0"
+    # Code and vendor CLIs live on the host so a recreate keeps them (the image only
+    # supplies Python, node and deps). Populate with deploy/fleet-runner-code.sh and
+    # deploy/fleet-providers-update.sh before the first `up`; a missing overlay dir
+    # must fail `up`, not be created empty and hide the image's code.
     volumes:
       - ./runner-policy.json:/etc/portunus/runner-policy.json:ro
       - ./secrets/runner.token:/run/secrets/runner_token:ro
       - /run/portunus:/run/portunus
       - /var/lib/portunus/skills:/var/lib/portunus/skills
       - /var/lib/portunus/skill-state:/var/lib/portunus/skill-state
-    command: ["portunus-runner"]
+      - type: bind
+        source: ./runner-overlay/portunus_runner
+        target: /app/runner/portunus_runner
+        read_only: true
+        bind: {create_host_path: false}
+      - type: bind
+        source: ./runner-overlay/portunus_shared
+        target: /app/packages/portunus_shared/portunus_shared
+        read_only: true
+        bind: {create_host_path: false}
+      - type: bind
+        source: ./runner-overlay/portunus_skill_bridge
+        target: /app/packages/portunus_skill_bridge
+        read_only: true
+        bind: {create_host_path: false}
+      # Created by deploy/fleet-runner-code.sh (empty on hosts without vendor CLIs).
+      - type: bind
+        source: /var/lib/portunus/vendor-bin
+        target: /var/lib/portunus/vendor-bin
+        read_only: true
+        bind: {create_host_path: false}
+    # vendor_bin links the CLIs into /usr/local/bin; failures must not crash-loop the runner
+    # (image USER may lack write on /usr/local/bin when compose omits user: "0:0").
+    command: ["sh", "-c", "python -m portunus_runner.vendor_bin; exec portunus-runner"]
