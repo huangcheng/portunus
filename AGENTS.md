@@ -9,8 +9,13 @@ findings — findings have been committed unread that way more than once.
 Use the wrapper, which counts findings and refuses to commit unless they are zero or an
 explicit reason is recorded in the commit body:
 
-    scripts/gated-commit.sh -m "subject" -m "body"
-    scripts/gated-commit.sh -m "subject" --allow "finding N is X because Y"
+ scripts/gated-commit.sh -m "subject" -m "body"
+ scripts/gated-commit.sh -m "subject" --allow "finding N is X because Y"
+ scripts/gated-commit.sh -m "test: …" --allow "tests_only: why"   # ocr skips tests/
+
+`--allow` only applies to a review you have already read: a refused review is cached for
+that exact HEAD + staged tree and reused, never re-run. Change the index or move HEAD and
+you get a fresh review (and a fresh refusal) first.
 
 If `ocr` is missing or broken, say so and stop — do not commit around the gate.
 
