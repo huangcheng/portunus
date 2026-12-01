@@ -349,3 +349,119 @@ async def test_fleet_reports_heartbeat_diagnostics(monkeypatch):
     assert by_site["aliyun"]["heartbeat_s"] == 10.0
     assert by_site["aliyun"]["last_heartbeat_age_s"] == 19.5
     assert by_site["aliyun"]["last_heartbeat_rtt_ms"] is None
+
+
+async def test_tool_calls_filters_and_stats(db):
+    now = datetime.now(timezone.utc)
+    old = now - timedelta(hours=72)
+    async with async_session() as s:
+        rows = [
+            ToolCall(
+                trace_id="t1", key_id="k1", server_slug="github",
+                tool="list_issues", outcome="ok", gateway_ms=100, created_at=now,
+            ),
+            ToolCall(
+                trace_id="t2", key_id="k1", server_slug="github",
+                tool="create_issue", outcome="ok", gateway_ms=200, created_at=now,
+            ),
+            ToolCall(
+                trace_id="t3", key_id="k2", server_slug="github",
+                tool="list_issues", outcome="timeout", gateway_ms=500, created_at=now,
+            ),
+            ToolCall(
+                trace_id="t4", key_id="k2", server_slug="box",
+                tool="search_files", outcome="error", gateway_ms=80, created_at=now,
+            ),
+            ToolCall(
+                trace_id="t5", key_id="k2", server_slug="box",
+                tool="search_files", outcome="upstream_error", gateway_ms=120, created_at=now,
+            ),
+            # Outside 24h window: excluded from 24h stats
+            ToolCall(
+                trace_id="t6", key_id="k1", server_slug="old-srv",
+                tool="ping", outcome="error", gateway_ms=999, created_at=old,
+            ),
+        ]
+        s.add_all(rows)
+        await s.commit()
+
+    app = _app(_registry())
+    async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://test") as c:
+        # Substring tool filter + errors_only filter
+        r = await c.get("/api/tool-calls", params={"tool": "issue", "errors_only": "true"})
+        assert r.status_code == 200, r.text
+        items = r.json()["items"]
+        assert [i["trace_id"] for i in items] == ["t3"]
+
+        # Stats endpoint: box (2 errors) sorts ahead of github (1 error); old-srv excluded from 24h
+        r = await c.get("/api/tool-calls/stats", params={"window_hours": 24})
+        assert r.status_code == 200, r.text
+        body = r.json()
+        assert body["window_hours"] == 24
+        assert body["total"] == 5
+        assert body["errors"] == 3
+        assert body["truncated"] is False
+        assert [s["server_slug"] for s in body["servers"]] == ["box", "github"]
+        box_stat, gh_stat = body["servers"]
+        assert box_stat["total"] == 2 and box_stat["errors"] == 2 and box_stat["error_rate"] == 1.0
+        assert box_stat["p50_ms"] == 80 and box_stat["p95_ms"] == 120
+        assert gh_stat["total"] == 3 and gh_stat["errors"] == 1
+        assert gh_stat["p50_ms"] == 200 and gh_stat["p95_ms"] == 500
+
+
+async def test_tool_calls_filters_and_stats(db):
+    now = datetime.now(timezone.utc)
+    old = now - timedelta(hours=72)
+    async with async_session() as s:
+        rows = [
+            ToolCall(
+                trace_id="t1", key_id="k1", server_slug="github",
+                tool="list_issues", outcome="ok", gateway_ms=100, created_at=now,
+            ),
+            ToolCall(
+                trace_id="t2", key_id="k1", server_slug="github",
+                tool="create_issue", outcome="ok", gateway_ms=200, created_at=now,
+            ),
+            ToolCall(
+                trace_id="t3", key_id="k2", server_slug="github",
+                tool="list_issues", outcome="timeout", gateway_ms=500, created_at=now,
+            ),
+            ToolCall(
+                trace_id="t4", key_id="k2", server_slug="box",
+                tool="search_files", outcome="error", gateway_ms=80, created_at=now,
+            ),
+            ToolCall(
+                trace_id="t5", key_id="k2", server_slug="box",
+                tool="search_files", outcome="upstream_error", gateway_ms=120, created_at=now,
+            ),
+            # Outside 24h window: excluded from 24h stats
+            ToolCall(
+                trace_id="t6", key_id="k1", server_slug="old-srv",
+                tool="ping", outcome="error", gateway_ms=999, created_at=old,
+            ),
+        ]
+        s.add_all(rows)
+        await s.commit()
+
+    app = _app(_registry())
+    async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://test") as c:
+        # Substring tool filter + errors_only filter
+        r = await c.get("/api/tool-calls", params={"tool": "issue", "errors_only": "true"})
+        assert r.status_code == 200, r.text
+        items = r.json()["items"]
+        assert [i["trace_id"] for i in items] == ["t3"]
+
+        # Stats endpoint: box (2 errors) sorts ahead of github (1 error); old-srv excluded from 24h
+        r = await c.get("/api/tool-calls/stats", params={"window_hours": 24})
+        assert r.status_code == 200, r.text
+        body = r.json()
+        assert body["window_hours"] == 24
+        assert body["total"] == 5
+        assert body["errors"] == 3
+        assert body["truncated"] is False
+        assert [s["server_slug"] for s in body["servers"]] == ["box", "github"]
+        box_stat, gh_stat = body["servers"]
+        assert box_stat["total"] == 2 and box_stat["errors"] == 2 and box_stat["error_rate"] == 1.0
+        assert box_stat["p50_ms"] == 80 and box_stat["p95_ms"] == 120
+        assert gh_stat["total"] == 3 and gh_stat["errors"] == 1
+        assert gh_stat["p50_ms"] == 200 and gh_stat["p95_ms"] == 500

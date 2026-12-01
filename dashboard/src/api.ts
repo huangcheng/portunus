@@ -336,6 +336,25 @@ export type ToolCallRow = {
   result_bytes: number | null;
 };
 
+export type ToolCallServerStat = {
+  server_slug: string;
+  total: number;
+  ok: number;
+  errors: number;
+  error_rate: number;
+  p50_ms: number | null;
+  p95_ms: number | null;
+};
+
+export type ToolCallStatsResponse = {
+  window_hours: number;
+  total: number;
+  errors: number;
+  truncated: boolean;
+  row_limit?: number;
+  servers: ToolCallServerStat[];
+};
+
 export type TemporalStatus = {
   enabled: boolean;
   host?: string;
@@ -666,7 +685,9 @@ export const api = {
     limit?: number;
     before?: string;
     server?: string;
+    tool?: string;
     outcome?: string;
+    errors_only?: boolean;
     key_id?: string;
     site_id?: string;
     trace_id?: string;
@@ -675,11 +696,15 @@ export const api = {
     if (q?.limit != null) p.set("limit", String(q.limit));
     if (q?.before) p.set("before", q.before);
     if (q?.server) p.set("server", q.server);
-    if (q?.outcome) p.set("outcome", q.outcome);
+    if (q?.tool) p.set("tool", q.tool);
+    if (q?.errors_only) p.set("errors_only", "true");
+    else if (q?.outcome) p.set("outcome", q.outcome);
     if (q?.key_id) p.set("key_id", q.key_id);
     if (q?.site_id) p.set("site_id", q.site_id);
     if (q?.trace_id) p.set("trace_id", q.trace_id);
     const qs = p.toString();
     return call<{ items: ToolCallRow[]; next: string | null }>("GET", `/tool-calls${qs ? `?${qs}` : ""}`);
   },
+  toolCallStats: (windowHours = 24) =>
+    call<ToolCallStatsResponse>("GET", `/tool-calls/stats?window_hours=${encodeURIComponent(String(windowHours))}`),
 };

@@ -10,10 +10,11 @@ from __future__ import annotations
 import html
 import hmac
 import logging
+import math
 import os
 import urllib.parse
 import uuid
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from typing import Any, Literal
 
 from fastapi import APIRouter, Depends, FastAPI, Request, Response
@@ -1556,6 +1557,91 @@ async def list_audit(
     }
 
 
+_STATS_ROW_LIMIT = 50_000
+
+
+def _percentile(sorted_vals: list[int], pct: float) -> int | None:
+    if not sorted_vals:
+        return None
+    idx = min(len(sorted_vals) - 1, max(0, math.ceil(pct * len(sorted_vals)) - 1))
+    return sorted_vals[idx]
+
+
+@router.get("/tool-calls/stats")
+async def tool_call_stats(
+    request: Request,
+    actor: str = Depends(require_operator),
+    window_hours: int = 24,
+) -> dict[str, Any]:
+    """Per-server call volume, error rate, and p50/p95 latency over ``window_hours``.
+
+    Aggregates up to ``_STATS_ROW_LIMIT`` newest rows in the window so exact percentiles
+    stay portable across SQLite and Postgres; ``truncated`` and ``row_limit`` signal when
+    the cap was hit.
+    """
+    from .db.models import ToolCall
+    from .db.session import async_session
+
+    hours = max(1, min(int(window_hours), 720))
+    cutoff = datetime.now(timezone.utc) - timedelta(hours=hours)
+    async with async_session() as s:
+        stmt = (
+            select(ToolCall.server_slug, ToolCall.outcome, ToolCall.gateway_ms)
+            .where(ToolCall.created_at >= cutoff)
+            .order_by(ToolCall.created_at.desc(), ToolCall.id.desc())
+            .limit(_STATS_ROW_LIMIT + 1)
+        )
+        rows = (await s.execute(stmt)).all()
+
+    truncated = len(rows) > _STATS_ROW_LIMIT
+    rows = rows[:_STATS_ROW_LIMIT]
+
+    buckets: dict[str, dict[str, Any]] = {}
+    total_all = 0
+    errors_all = 0
+    for slug, outcome, gateway_ms in rows:
+        total_all += 1
+        is_ok = outcome == "ok"
+        if not is_ok:
+            errors_all += 1
+        b = buckets.get(slug)
+        if b is None:
+            b = {"total": 0, "ok": 0, "latencies": []}
+            buckets[slug] = b
+        b["total"] += 1
+        if is_ok:
+            b["ok"] += 1
+        if gateway_ms is not None:
+            b["latencies"].append(int(gateway_ms))
+
+    servers = []
+    for slug, b in buckets.items():
+        total = b["total"]
+        ok = b["ok"]
+        errors = total - ok
+        lats = sorted(b["latencies"])
+        servers.append(
+            {
+                "server_slug": slug,
+                "total": total,
+                "ok": ok,
+                "errors": errors,
+                "error_rate": round(errors / total, 4) if total else 0.0,
+                "p50_ms": _percentile(lats, 0.50),
+                "p95_ms": _percentile(lats, 0.95),
+            }
+        )
+    servers.sort(key=lambda r: (-r["errors"], -r["total"], r["server_slug"]))
+    return {
+        "window_hours": hours,
+        "total": total_all,
+        "errors": errors_all,
+        "truncated": truncated,
+        "row_limit": _STATS_ROW_LIMIT,
+        "servers": servers,
+    }
+
+
 @router.get("/tool-calls")
 async def list_tool_calls(
     request: Request,
@@ -1563,7 +1649,9 @@ async def list_tool_calls(
     limit: int = 50,
     before: str | None = None,
     server: str | None = None,
+    tool: str | None = None,
     outcome: str | None = None,
+    errors_only: bool = False,
     key_id: str | None = None,
     site_id: str | None = None,
     trace_id: str | None = None,
@@ -1574,16 +1662,26 @@ async def list_tool_calls(
     limit = max(1, min(int(limit), 200))
     async with async_session() as s:
         stmt = select(ToolCall).order_by(ToolCall.created_at.desc(), ToolCall.id.desc())
-        if server:
-            stmt = stmt.where(ToolCall.server_slug == server.casefold())
-        if outcome:
-            stmt = stmt.where(ToolCall.outcome == outcome)
-        if key_id:
-            stmt = stmt.where(ToolCall.key_id == key_id)
-        if site_id:
-            stmt = stmt.where(ToolCall.site_id == site_id)
-        if trace_id:
-            stmt = stmt.where(ToolCall.trace_id == trace_id)
+        if server and server.strip():
+            stmt = stmt.where(ToolCall.server_slug == server.strip().casefold())
+        if tool and tool.strip():
+            escaped = (
+                tool.strip()
+                .replace("\\", "\\\\")
+                .replace("%", "\\%")
+                .replace("_", "\\_")
+            )
+            stmt = stmt.where(ToolCall.tool.ilike(f"%{escaped}%", escape="\\"))
+        if errors_only:
+            stmt = stmt.where(ToolCall.outcome != "ok")
+        elif outcome and outcome.strip():
+            stmt = stmt.where(ToolCall.outcome == outcome.strip())
+        if key_id and key_id.strip():
+            stmt = stmt.where(ToolCall.key_id == key_id.strip())
+        if site_id and site_id.strip():
+            stmt = stmt.where(ToolCall.site_id == site_id.strip())
+        if trace_id and trace_id.strip():
+            stmt = stmt.where(ToolCall.trace_id == trace_id.strip())
         if before:
             try:
                 ts_s, id_s = before.split("|", 1)
