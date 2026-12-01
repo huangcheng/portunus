@@ -503,47 +503,30 @@ DEFAULT_APPS: list[dict[str, Any]] = [
         "label": "Infisical",
         "name": "Infisical",
         "description": (
-            "Infisical secrets manager MCP (list/get/create secrets, projects). "
-            "Cloud or self-hosted — set Host URL at Connect."
+            "Infisical secrets manager via official remote MCP (Streamable HTTP + "
+            "OAuth CIMD). One-click Authorize for Infisical Cloud (US)."
         ),
-        "connection": "stdio",
+        "connection": "oauth",
         "egress": "any",
         "popular": True,
         "categories": ["Developer Tools"],
-        "tags": ["infisical", "secrets", "stdio", "mcp"],
+        "tags": ["infisical", "secrets", "oauth", "mcp"],
         "sort_order": 22,
         "spec": {
-            "command": "npx",
-            "args": ["-y", "--ignore-scripts", "@infisical/mcp@0.1.0"],
-            "env": [
-                {
-                    "name": "INFISICAL_HOST_URL",
-                    "label": "Host URL (cloud or self-hosted)",
-                    "secret": False,
-                },
-                {
-                    "name": "INFISICAL_UNIVERSAL_AUTH_CLIENT_ID",
-                    "label": "Machine Identity Client ID",
-                    "secret": True,
-                },
-                {
-                    "name": "INFISICAL_UNIVERSAL_AUTH_CLIENT_SECRET",
-                    "label": "Machine Identity Client Secret",
-                    "secret": True,
-                },
-            ],
-            "env_defaults": {
-                "INFISICAL_HOST_URL": "https://app.infisical.com",
-                "INFISICAL_AUTH_METHOD": "universal-auth",
-            },
+            "url": "https://app.infisical.com/api/mcp",
+            "authorize_url": "https://app.infisical.com/api/v1/oauth/authorize",
+            "token_url": "https://app.infisical.com/api/v1/oauth/token",
+            "use_cimd": True,
+            "token_endpoint_auth_method": "none",
+            "resource": "https://app.infisical.com/api/mcp",
+            "scopes": ["secrets:describe", "secrets:read", "secrets:write"],
             "setup_hints": [
                 (
-                    "Create a Machine Identity with Universal Auth, then paste Client ID "
-                    "+ Secret. For self-hosted Infisical, set Host URL to your instance "
-                    "(https://…). Docs: "
-                    "[Infisical MCP server]"
-                    "(https://github.com/Infisical/infisical-mcp-server). "
-                    "Connect either Infisical or Doppler as your secrets backend — not both."
+                    "Click **Authorize** to sign in to Infisical Cloud (US) via OAuth "
+                    "CIMD — no client ID or Machine Identity needed. For EU "
+                    "(`eu.infisical.com/api/mcp`) or self-hosted (`<host>/api/mcp`), "
+                    "edit `catalog/apps/infisical.toml` on the gateway host and restart. "
+                    "[Docs](https://infisical.com/docs/documentation/platform/mcp-server)"
                 ),
             ],
         },
@@ -2609,6 +2592,69 @@ class CatalogStore:
                         )
             if dirty:
                 await s.commit()
+
+        # infisical: upgrade retired npx @infisical/mcp stdio catalog + servers to remote MCP + CIMD.
+        async with self._sf() as s:
+            seed = next((a for a in DEFAULT_APPS if a["slug"] == "infisical"), None)
+            row = (
+                await s.execute(select(CatalogApp).where(CatalogApp.slug == "infisical"))
+            ).scalar_one_or_none()
+            if (
+                seed is not None
+                and row is not None
+                and seed.get("connection") == "oauth"
+                and isinstance(seed.get("spec"), dict)
+                and row.connection == "stdio"
+                and isinstance(row.spec, dict)
+                and "@infisical/mcp" in str(row.spec.get("args") or "")
+            ):
+                want_spec = validate_spec("oauth", seed["spec"])
+                row.connection = "oauth"
+                row.description = seed["description"]
+                row.tags = _normalize_labels(seed.get("tags"), field="tags")
+                row.spec = want_spec
+                linked = (
+                    await s.execute(select(Server).where(Server.slug == "infisical"))
+                ).scalars().all()
+                for srv in linked:
+                    if srv.kind != "stdio" or "@infisical/mcp" not in str(srv.args or ""):
+                        continue
+                    stale_env = (
+                        await s.execute(
+                            select(VaultEntry).where(
+                                VaultEntry.server_id == srv.id,
+                                VaultEntry.name.in_(
+                                    sorted(
+                                        {
+                                            "INFISICAL_HOST_URL",
+                                            "INFISICAL_AUTH_METHOD",
+                                            "INFISICAL_UNIVERSAL_AUTH_CLIENT_ID",
+                                            "INFISICAL_UNIVERSAL_AUTH_CLIENT_SECRET",
+                                            "Authorization",
+                                            "portunus.oauth_client_secret",
+                                            "portunus.oauth_refresh_token",
+                                        }
+                                    )
+                                ),
+                            )
+                        )
+                    ).scalars().all()
+                    for entry in stale_env:
+                        await s.delete(entry)
+                    await s.execute(delete(Tool).where(Tool.server_id == srv.id))
+                    srv.kind = "remote"
+                    srv.command = None
+                    srv.args = []
+                    srv.url = want_spec["url"]
+                    srv.oauth = {
+                        k: v for k, v in want_spec.items() if k not in {"url", "setup_hints"}
+                    }
+                    srv.has_oauth_refresh = False
+                    srv.token_expires_at = None
+                    srv.enabled = False
+                    srv.vault_version = int(srv.vault_version or 0) + 1
+                await s.commit()
+                log.info("migrated infisical from stdio npx to remote oauth MCP")
 
         # vercel: CIMD + resource slash; drop issuer (Vercel omits RFC 9207 iss).
         _STALE_VERCEL_ISSUERS = frozenset({"https://vercel.com", "https://vercel.com/"})

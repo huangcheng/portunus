@@ -709,22 +709,101 @@ async def test_tencentcloud_ensure_defaults_delists_catalog():
     await engine.dispose()
 
 
-def test_infisical_stdio_seed_shape():
+def test_infisical_remote_oauth_seed_shape():
     from portunus_gateway.catalog import DEFAULT_APPS, egress_for_slug, validate_spec
 
     raw = next(a for a in DEFAULT_APPS if a["slug"] == "infisical")
-    assert raw["connection"] == "stdio"
-    spec = validate_spec("stdio", raw["spec"])
-    assert spec["command"] == "npx"
-    assert spec["args"] == ["-y", "--ignore-scripts", "@infisical/mcp@0.1.0"]
-    env_by_name = {e["name"]: e for e in spec["env"]}
-    assert env_by_name["INFISICAL_HOST_URL"]["secret"] is False
-    assert env_by_name["INFISICAL_UNIVERSAL_AUTH_CLIENT_ID"]["secret"] is True
-    assert env_by_name["INFISICAL_UNIVERSAL_AUTH_CLIENT_SECRET"]["secret"] is True
-    assert spec["env_defaults"]["INFISICAL_HOST_URL"] == "https://app.infisical.com"
-    assert spec["env_defaults"]["INFISICAL_AUTH_METHOD"] == "universal-auth"
-    # Self-host can be domestic or overseas.
+    assert raw["connection"] == "oauth"
+    spec = validate_spec("oauth", raw["spec"])
+    assert spec["url"] == "https://app.infisical.com/api/mcp"
+    assert spec["authorize_url"] == "https://app.infisical.com/api/v1/oauth/authorize"
+    assert spec["token_url"] == "https://app.infisical.com/api/v1/oauth/token"
+    assert spec["use_cimd"] is True
+    assert spec["token_endpoint_auth_method"] == "none"
+    assert spec["resource"] == "https://app.infisical.com/api/mcp"
+    assert spec["scopes"] == ["secrets:describe", "secrets:read", "secrets:write"]
+    # Cloud or self-host can be domestic or overseas.
     assert egress_for_slug("infisical") == "any"
+
+
+@pytest.mark.anyio
+async def test_infisical_ensure_defaults_migrates_stdio_to_remote_oauth():
+    import uuid
+
+    from portunus_gateway.catalog import CatalogStore
+    from portunus_gateway.db.models import Base, CatalogApp, Server, Tool, VaultEntry
+    from sqlalchemy import select
+    from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
+
+    engine = create_async_engine("sqlite+aiosqlite:///:memory:")
+    async with engine.begin() as conn:
+        await conn.run_sync(Base.metadata.create_all)
+    sf = async_sessionmaker(engine, expire_on_commit=False)
+
+    srv_id = uuid.uuid4()
+    async with sf() as s:
+        s.add(
+            CatalogApp(
+                id=uuid.uuid4(),
+                slug="infisical",
+                label="Infisical",
+                name="Infisical",
+                description="old stdio",
+                connection="stdio",
+                popular=True,
+                categories=["Developer Tools"],
+                tags=["infisical", "stdio"],
+                spec={
+                    "command": "npx",
+                    "args": ["-y", "--ignore-scripts", "@infisical/mcp@0.1.0"],
+                },
+                sort_order=22,
+            )
+        )
+        s.add(
+            Server(
+                id=srv_id,
+                name="Infisical",
+                slug="infisical",
+                kind="stdio",
+                command="npx",
+                args=["-y", "--ignore-scripts", "@infisical/mcp@0.1.0"],
+                recipe_slug="infisical",
+                enabled=True,
+                vault_version=1,
+            )
+        )
+        s.add(
+            VaultEntry(
+                server_id=srv_id,
+                name="INFISICAL_UNIVERSAL_AUTH_CLIENT_SECRET",
+                ciphertext=b"enc",
+                key_version=1,
+            )
+        )
+        s.add(Tool(server_id=srv_id, upstream_name="list-secrets", schema={}, schema_hash="h"))
+        await s.commit()
+
+    store = CatalogStore(sf)
+    await store.ensure_defaults()
+
+    async with sf() as s:
+        app_row = (await s.execute(select(CatalogApp).where(CatalogApp.slug == "infisical"))).scalar_one()
+        srv = (await s.execute(select(Server).where(Server.id == srv_id))).scalar_one()
+        vault = (await s.execute(select(VaultEntry).where(VaultEntry.server_id == srv_id))).scalars().all()
+        tools = (await s.execute(select(Tool).where(Tool.server_id == srv_id))).scalars().all()
+
+    assert app_row.connection == "oauth"
+    assert app_row.spec["url"] == "https://app.infisical.com/api/mcp"
+    assert app_row.spec["use_cimd"] is True
+    assert srv.kind == "remote"
+    assert srv.command is None and srv.args == []
+    assert srv.url == "https://app.infisical.com/api/mcp"
+    assert srv.oauth["use_cimd"] is True
+    assert srv.enabled is False
+    assert srv.vault_version == 2
+    assert vault == []
+    assert tools == []
 
 
 def test_doppler_stdio_seed_shape():

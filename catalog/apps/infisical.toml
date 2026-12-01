@@ -1,35 +1,21 @@
 slug = "infisical"
 label = "Infisical"
-description = "Infisical secrets manager MCP (list/get/create secrets, projects). Cloud or self-hosted — set Host URL at Connect."
-connection = "stdio"
+description = "Infisical secrets manager via official remote MCP (Streamable HTTP + OAuth CIMD). One-click Authorize for Infisical Cloud (US)."
+connection = "oauth"
 egress = "any"
 popular = true
 categories = ["Developer Tools"]
-tags = ["infisical", "secrets", "stdio", "mcp"]
+tags = ["infisical", "secrets", "oauth", "mcp"]
 sort_order = 22
 
 [spec]
-command = "npx"
-args = ["-y", "--ignore-scripts", "@infisical/mcp@0.1.0"]
+url = "https://app.infisical.com/api/mcp"
+authorize_url = "https://app.infisical.com/api/v1/oauth/authorize"
+token_url = "https://app.infisical.com/api/v1/oauth/token"
+use_cimd = true
+token_endpoint_auth_method = "none"
+resource = "https://app.infisical.com/api/mcp"
+scopes = ["secrets:describe", "secrets:read", "secrets:write"]
 setup_hints = [
-  "Create a Machine Identity with Universal Auth, then paste Client ID + Secret. For self-hosted Infisical, set Host URL to your instance (https://…). Docs: [Infisical MCP server](https://github.com/Infisical/infisical-mcp-server). Connect either Infisical or Doppler as your secrets backend — not both.",
+  "Click **Authorize** to sign in to Infisical Cloud (US) via OAuth CIMD — no client ID or Machine Identity needed. For EU (`eu.infisical.com/api/mcp`) or self-hosted (`<host>/api/mcp`), edit `catalog/apps/infisical.toml` on the gateway host and restart. [Docs](https://infisical.com/docs/documentation/platform/mcp-server)",
 ]
-
-[[spec.env]]
-name = "INFISICAL_HOST_URL"
-label = "Host URL (cloud or self-hosted)"
-secret = false
-
-[[spec.env]]
-name = "INFISICAL_UNIVERSAL_AUTH_CLIENT_ID"
-label = "Machine Identity Client ID"
-secret = true
-
-[[spec.env]]
-name = "INFISICAL_UNIVERSAL_AUTH_CLIENT_SECRET"
-label = "Machine Identity Client Secret"
-secret = true
-
-[spec.env_defaults]
-INFISICAL_HOST_URL = "https://app.infisical.com"
-INFISICAL_AUTH_METHOD = "universal-auth"
