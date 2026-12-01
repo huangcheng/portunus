@@ -1,55 +1,8 @@
-import { useEffect, useRef, useState, type FormEvent, type ReactNode } from "react";
+import { useState, type FormEvent, type ReactNode } from "react";
 import { ApiError, api, type AuthStatus } from "./api";
 import { BrandMark } from "./icons/ui";
 import { b64urlToBuffer, bufferToB64url } from "./webauthn";
-
-const TURNSTILE_SCRIPT = "https://challenges.cloudflare.com/turnstile/v0/api.js?render=explicit";
-
-type TurnstileApi = {
-  render: (
-    el: HTMLElement,
-    opts: {
-      sitekey: string;
-      action?: string;
-      theme?: "light" | "dark" | "auto";
-      size?: "normal" | "compact" | "flexible";
-      callback?: (token: string) => void;
-      "expired-callback"?: () => void;
-      "error-callback"?: () => void;
-    },
-  ) => string;
-  reset: (widgetId?: string) => void;
-  remove: (widgetId?: string) => void;
-};
-
-declare global {
-  interface Window {
-    turnstile?: TurnstileApi;
-  }
-}
-
-function loadTurnstile(): Promise<TurnstileApi> {
-  if (window.turnstile) return Promise.resolve(window.turnstile);
-  return new Promise((resolve, reject) => {
-    const src = TURNSTILE_SCRIPT.split("?")[0];
-    const existing = document.querySelector<HTMLScriptElement>(`script[src^="${src}"]`);
-    const done = () => {
-      if (window.turnstile) resolve(window.turnstile);
-      else reject(new Error("Turnstile did not load"));
-    };
-    if (existing) {
-      const wait = () => (window.turnstile ? done() : window.setTimeout(wait, 50));
-      wait();
-      return;
-    }
-    const script = document.createElement("script");
-    script.src = TURNSTILE_SCRIPT;
-    script.async = true;
-    script.onload = () => done();
-    script.onerror = () => reject(new Error("failed to load Turnstile"));
-    document.head.appendChild(script);
-  });
-}
+import { turnstileFailureText, useTurnstile } from "./useTurnstile";
 
 function AuthFrame({
   eyebrow,
@@ -112,47 +65,17 @@ export function Login({ status, onLogin }: { status: AuthStatus; onLogin: () => 
   const [challenge, setChallenge] = useState<string | null>(null);
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
-  const [turnstileToken, setTurnstileToken] = useState<string | null>(null);
-  const widgetId = useRef<string | null>(null);
-  const slot = useRef<HTMLDivElement | null>(null);
-
-  function resetWidget() {
-    if (widgetId.current && window.turnstile) {
-      window.turnstile.reset(widgetId.current);
-      setTurnstileToken(null);
-    }
-  }
-
-  useEffect(() => {
-    if (!sitekey || challenge || !slot.current) return;
-    let cancelled = false;
-    loadTurnstile()
-      .then((ts) => {
-        if (cancelled || !slot.current || widgetId.current) return;
-        widgetId.current = ts.render(slot.current, {
-          sitekey,
-          action: "login",
-          theme: "auto",
-          size: "flexible",
-          callback: (token) => setTurnstileToken(token),
-          "expired-callback": () => setTurnstileToken(null),
-          "error-callback": () => setTurnstileToken(null),
-        });
-      })
-      .catch(() => setError("Human verification could not load. Refresh and try again."));
-    return () => {
-      cancelled = true;
-      if (widgetId.current && window.turnstile) {
-        window.turnstile.remove(widgetId.current);
-        widgetId.current = null;
-      }
-    };
-  }, [sitekey, challenge]);
+  // Both POSTs on the password form (password, passkey verify) must carry a
+  // widget response when a sitekey is published; the TOTP step needs none.
+  const turnstile = useTurnstile(sitekey);
+  const needsHumanCheck = sitekey !== "";
+  const humanChecked = !needsHumanCheck || turnstile.token !== "";
+  const failureText = turnstileFailureText(turnstile.failure, turnstile.errorCode);
 
   async function submitPassword(e: FormEvent) {
     e.preventDefault();
     setError("");
-    if (sitekey && !turnstileToken) {
+    if (sitekey && !turnstile.token) {
       setError("Complete the human verification first.");
       return;
     }
@@ -161,7 +84,7 @@ export function Login({ status, onLogin }: { status: AuthStatus; onLogin: () => 
       await api.login({
         username: username.trim(),
         password,
-        ...(turnstileToken ? { turnstile_token: turnstileToken } : {}),
+        ...(turnstile.token ? { turnstile_token: turnstile.token } : {}),
       });
       onLogin();
     } catch (err) {
@@ -171,8 +94,10 @@ export function Login({ status, onLogin }: { status: AuthStatus; onLogin: () => 
         setError("");
       } else {
         setError(err instanceof Error ? err.message : "Sign in failed");
-        resetWidget();
       }
+      // the password POST spent the widget response either way (the TOTP step
+      // needs none; going Back must find a fresh widget, not a dead token)
+      if (needsHumanCheck) turnstile.reset();
       setBusy(false);
     }
   }
@@ -197,7 +122,13 @@ export function Login({ status, onLogin }: { status: AuthStatus; onLogin: () => 
   async function passkeyLogin() {
     setError("");
     setBusy(true);
+    // only a verify POST spends the widget response: a cancelled OS prompt or
+    // a failed assertion leaves the token perfectly good
+    let posted = false;
     try {
+      if (needsHumanCheck && !turnstile.token) {
+        throw new Error("Complete the human verification first.");
+      }
       const opts = await api.passkeyAssertionOptions();
       const cred = (await navigator.credentials.get({
         publicKey: {
@@ -213,9 +144,11 @@ export function Login({ status, onLogin }: { status: AuthStatus; onLogin: () => 
       })) as PublicKeyCredential | null;
       if (!cred) throw new Error("Passkey was cancelled");
       const response = cred.response as AuthenticatorAssertionResponse;
+      posted = true;
       await api.passkeyLogin({
         id: cred.id,
         challenge: opts.challenge,
+        ...(turnstile.token ? { turnstile_token: turnstile.token } : {}),
         response: {
           clientDataJSON: bufferToB64url(response.clientDataJSON),
           authenticatorData: bufferToB64url(response.authenticatorData),
@@ -225,8 +158,31 @@ export function Login({ status, onLogin }: { status: AuthStatus; onLogin: () => 
       onLogin();
     } catch (err) {
       setError(err instanceof Error ? err.message : "Passkey sign in failed");
+      if (posted && needsHumanCheck) turnstile.reset();
       setBusy(false);
     }
+  }
+
+  // the widget's footnote: the cause with a Retry, else a line only once the
+  // check is genuinely slow, else nothing
+  let widgetNote: ReactNode = null;
+  if (turnstile.failure) {
+    widgetNote = (
+      <>
+        <div className="notice error" role="alert">
+          {failureText}
+        </div>
+        <button className="ghost" type="button" onClick={turnstile.reset}>
+          Retry human verification
+        </button>
+      </>
+    );
+  } else if (turnstile.waiting) {
+    widgetNote = (
+      <p className="muted" role="status">
+        Verifying you are human…
+      </p>
+    );
   }
 
   return (
@@ -293,12 +249,13 @@ export function Login({ status, onLogin }: { status: AuthStatus; onLogin: () => 
               required
             />
           </label>
-          {sitekey && <div className="turnstile-slot" ref={slot} />}
-          <button className="primary" type="submit" disabled={busy}>
+          {sitekey && <div key={turnstile.epoch} className="turnstile-slot" ref={turnstile.attach} />}
+          {widgetNote}
+          <button className="primary" type="submit" disabled={busy || !humanChecked}>
             {busy ? "Signing in…" : "Enter control room"}
           </button>
           {status.has_passkey && (
-            <button className="outline" type="button" disabled={busy} onClick={() => void passkeyLogin()}>
+            <button className="outline" type="button" disabled={busy || !humanChecked} onClick={() => void passkeyLogin()}>
               Sign in with a passkey
             </button>
           )}

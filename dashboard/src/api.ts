@@ -460,6 +460,8 @@ export const api = {
   passkeyLogin: async (body: {
     id: string;
     challenge: string;
+    /** the human-verification response, when a sitekey is published */
+    turnstile_token?: string;
     response: { clientDataJSON: string; authenticatorData: string; signature: string };
   }) => {
     const r = await call<{ csrf_token: string; username?: string }>("POST", "/auth/login/passkey/verify", body);

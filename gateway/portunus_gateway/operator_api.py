@@ -756,6 +756,9 @@ class PasskeyLoginBody(BaseModel):
     id: str = Field(min_length=1, max_length=512)
     challenge: str = Field(min_length=1, max_length=256)
     response: dict[str, Any]
+    # the passkey assertion is a browser credential endpoint like the password
+    # step: the dashboard sends the widget response with the verification
+    turnstile_token: str | None = Field(default=None, max_length=2048)
 
 
 class PasskeyRegisterBody(BaseModel):
@@ -1034,6 +1037,10 @@ async def passkey_login_verify(body: PasskeyLoginBody, request: Request):
     if wait:
         await record_auth_event(sf, "lockout", False, ip, "passkey blocked")
         return _locked(wait)
+    # Same gate as the password step, before the one-time challenge is
+    # consumed: a passkey assertion must not be the way around human
+    # verification.
+    await _require_turnstile(request, body.turnstile_token)
     origins = _allowed_origins(request)
     resp = body.response or {}
     try:

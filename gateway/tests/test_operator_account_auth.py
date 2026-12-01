@@ -212,6 +212,17 @@ async def test_turnstile_blocks_login_until_siteverify_passes(db, monkeypatch):
             json={"username": "ada", "password": ACCOUNT_PASSWORD, "turnstile_token": "human-ok"},
         )
         assert ok.status_code == 200, ok.text
+        # The passkey verify carries the same gate, before the one-time
+        # challenge is touched: no token → the human check fails; a good token
+        # → the gate passes and the bogus challenge is what gets refused.
+        await c.post("/api/auth/logout", headers=csrf)
+        verify = {"id": "x", "challenge": "bogus", "response": {}}
+        blocked = await c.post("/api/auth/login/passkey/verify", json=verify)
+        assert blocked.status_code == 403 and blocked.json()["code"] == "turnstile_failed"
+        passed = await c.post(
+            "/api/auth/login/passkey/verify", json={**verify, "turnstile_token": "human-ok"}
+        )
+        assert passed.status_code == 401 and passed.json()["code"] != "turnstile_failed"
 
 
 # ---- lockout --------------------------------------------------------------------------
