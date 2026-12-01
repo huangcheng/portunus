@@ -1,6 +1,6 @@
 import { useEffect, useState } from "react";
-import { api, type FleetResponse, type RunnerHealth, type RunnerWarning, type RunnerWarningCode } from "./api";
-import { fmtBytes, fmtTimestamp, fmtUptime } from "./format";
+import { api, type FleetResponse, type FleetRunner, type RunnerHealth, type RunnerWarning, type RunnerWarningCode } from "./api";
+import { fmtAge, fmtBytes, fmtDurationMs, fmtTimestamp, fmtUptime } from "./format";
 import { Icon } from "./icons/ui";
 
 type WarningText = { label: (h?: RunnerHealth | null) => string; title: string };
@@ -39,25 +39,82 @@ function RunnerProcess({ health, warnings }: { health?: RunnerHealth | null; war
   );
 }
 
+function heartbeatAgeText(runner: FleetRunner, elapsedS: number): string | null {
+  if (runner.last_heartbeat_age_s != null) return fmtAge(runner.last_heartbeat_age_s + elapsedS);
+  if (runner.last_heartbeat_at) {
+    const t = Date.parse(runner.last_heartbeat_at);
+    if (!Number.isNaN(t)) return fmtAge((Date.now() - t) / 1000);
+  }
+  return null;
+}
+
+function RunnerHeartbeat({
+  runner,
+  fetchedAt,
+}: {
+  runner: FleetRunner;
+  fetchedAt: number;
+}) {
+  // Keyed on fetchedAt so a fresh poll resets elapsedS synchronously during render.
+  const [tick, setTick] = useState({ at: fetchedAt, elapsedS: 0 });
+  const elapsedS = tick.at === fetchedAt ? tick.elapsedS : 0;
+  const hasHeartbeat = runner.last_heartbeat_age_s != null || runner.last_heartbeat_at != null;
+
+  useEffect(() => {
+    if (!fetchedAt || !hasHeartbeat) return;
+    const id = window.setInterval(() => {
+      setTick({ at: fetchedAt, elapsedS: Math.max(0, (performance.now() - fetchedAt) / 1000) });
+    }, 1000);
+    return () => window.clearInterval(id);
+  }, [fetchedAt, hasHeartbeat]);
+
+  const ageText = heartbeatAgeText(runner, elapsedS);
+  const rttText =
+    runner.connected && runner.last_heartbeat_rtt_ms != null
+      ? fmtDurationMs(runner.last_heartbeat_rtt_ms)
+      : null;
+  const intervalValue = runner.heartbeat_s != null ? `${runner.heartbeat_s}s` : null;
+
+  const primary = [ageText, rttText].filter(Boolean).join(" · ");
+  const titleParts = [
+    runner.last_heartbeat_at ? `Last heartbeat: ${fmtTimestamp(runner.last_heartbeat_at)}` : null,
+    intervalValue ? `Interval: ${intervalValue}` : null,
+  ].filter(Boolean);
+
+  return (
+    <span className="fleet-process" title={titleParts.join(" · ") || undefined}>
+      <span className={primary ? "mono" : "muted"}>{primary || "—"}</span>
+      {intervalValue && <span className="muted">(every {intervalValue})</span>}
+    </span>
+  );
+}
+
 export function FleetPage() {
   const [fleet, setFleet] = useState<FleetResponse | null>(null);
+  const [fetchedAt, setFetchedAt] = useState<number>(0);
   const [error, setError] = useState<string | null>(null);
 
   useEffect(() => {
     let cancelled = false;
+    let inFlight = false;
     const tick = async () => {
+      if (inFlight) return;
+      inFlight = true;
       try {
         const f = await api.fleet();
         if (!cancelled) {
           setFleet(f);
+          setFetchedAt(performance.now());
           setError(null);
         }
       } catch (e) {
         if (!cancelled) setError(e instanceof Error ? e.message : "Failed to load fleet");
+      } finally {
+        inFlight = false;
       }
     };
     void tick();
-    const id = window.setInterval(tick, 15000);
+    const id = window.setInterval(tick, 10000);
     return () => {
       cancelled = true;
       window.clearInterval(id);
@@ -138,8 +195,8 @@ export function FleetPage() {
                             : `Disconnected ${fmtTimestamp(r.last_disconnected_at)}`}
                         </span>
                       </td>
-                      <td data-label="Heartbeat" className="mono">
-                        {fmtTimestamp(r.last_heartbeat_at)}
+                      <td data-label="Heartbeat">
+                        <RunnerHeartbeat runner={r} fetchedAt={fetchedAt} />
                       </td>
                       <td data-label="Reconnects" className="mono">
                         {r.reconnects}

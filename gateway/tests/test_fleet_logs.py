@@ -39,6 +39,8 @@ class _FakeClient:
         self.health = health
         self.connected_since = 100.0 if connected else None
         self.last_heartbeat_at = 110.0 if connected else None
+        self.last_heartbeat_rtt_ms = 12.4 if connected else None
+        self.heartbeat_s = 10.0
         self.last_disconnected_at = None if connected else 90.0
         self.reconnects = 2
         self.egress_class = None
@@ -318,3 +320,32 @@ async def test_fleet_requires_pool(db):
     async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://test") as c:
         r = await c.get("/api/fleet")
     assert r.status_code == 503
+
+
+async def test_fleet_reports_heartbeat_diagnostics(monkeypatch):
+    monkeypatch.setattr("portunus_gateway.fleet.time.monotonic", lambda: 114.5)
+    pool = RunnerPool()
+    live = _FakeClient("vultr", connected=True)
+    live.last_heartbeat_at = 110.0
+    live.last_heartbeat_rtt_ms = 14.26
+    live.heartbeat_s = 10.0
+    down = _FakeClient("aliyun", connected=False)
+    down.last_heartbeat_at = 95.0
+    down.last_heartbeat_rtt_ms = 8.0
+    down.heartbeat_s = 10.0
+    pool.add(live, site_id="vultr")
+    pool.add(down, site_id="aliyun")
+
+    body = build_fleet(
+        pool=pool,
+        slots=None,
+        started_at=datetime.now(timezone.utc),
+        database_url="sqlite:///x",
+    )
+    by_site = {r["site_id"]: r for r in body["runners"]}
+    assert by_site["vultr"]["heartbeat_s"] == 10.0
+    assert by_site["vultr"]["last_heartbeat_age_s"] == 4.5
+    assert by_site["vultr"]["last_heartbeat_rtt_ms"] == 14.3
+    assert by_site["aliyun"]["heartbeat_s"] == 10.0
+    assert by_site["aliyun"]["last_heartbeat_age_s"] == 19.5
+    assert by_site["aliyun"]["last_heartbeat_rtt_ms"] is None

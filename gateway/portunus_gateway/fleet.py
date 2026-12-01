@@ -81,6 +81,13 @@ def db_backend_label(database_url: str) -> str:
     return "unknown"
 
 
+def _finite_number(v: Any) -> float | None:
+    if isinstance(v, bool) or not isinstance(v, (int, float)):
+        return None
+    f = float(v)
+    return f if f == f and f != float("inf") and f != float("-inf") else None
+
+
 def build_fleet(
     *,
     pool: RunnerPool,
@@ -141,6 +148,16 @@ def build_fleet(
         health = getattr(client, "health", None)
         if not isinstance(health, dict) or not entry.connected:
             health = None
+        hb_mono = _finite_number(getattr(client, "last_heartbeat_at", None))
+        hb_age_s = round(max(0.0, now_mono - hb_mono), 1) if hb_mono is not None else None
+        hb_s = _finite_number(getattr(client, "heartbeat_s", None))
+        hb_interval_s = hb_s if hb_s is not None and hb_s > 0 else None
+        rtt_raw = _finite_number(getattr(client, "last_heartbeat_rtt_ms", None))
+        hb_rtt_ms = (
+            round(rtt_raw, 1)
+            if entry.connected and rtt_raw is not None and rtt_raw >= 0
+            else None
+        )
         site = entry.site_id
         runners.append(
             {
@@ -157,10 +174,13 @@ def build_fleet(
                 if entry.connected
                 else None,
                 "last_heartbeat_at": _iso_from_mono(
-                    getattr(client, "last_heartbeat_at", None),
+                    hb_mono,
                     now_mono=now_mono,
                     now_wall=now_wall,
                 ),
+                "last_heartbeat_age_s": hb_age_s,
+                "last_heartbeat_rtt_ms": hb_rtt_ms,
+                "heartbeat_s": hb_interval_s,
                 "last_disconnected_at": _iso_from_mono(
                     getattr(client, "last_disconnected_at", None),
                     now_mono=now_mono,

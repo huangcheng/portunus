@@ -261,6 +261,7 @@ class RunnerClient:
         self.fingerprints: dict[str, str] | None = None
         self.connected_since: float | None = None  # monotonic when hello succeeded
         self.last_heartbeat_at: float | None = None
+        self.last_heartbeat_rtt_ms: float | None = None
         self.last_disconnected_at: float | None = None
         self.reconnects: int = 0
         # Latest runner process health (heartbeat reply); None until the first heartbeat.
@@ -515,6 +516,7 @@ class RunnerClient:
             self.reconnects += 1
         self.connected_since = now
         self.last_heartbeat_at = now
+        self.last_heartbeat_rtt_ms = None
         self.health = None
         self.conn_seq += 1
         conn = _Conn(writer, conn_id, self.conn_seq)
@@ -557,10 +559,13 @@ class RunnerClient:
         while True:
             await asyncio.sleep(self.heartbeat_s)
             try:
+                t0 = asyncio.get_running_loop().time()
                 reply = await self.request(
                     "heartbeat", timeout=self.heartbeat_s * 2, conn_seq=conn.seq
                 )
-                self.last_heartbeat_at = asyncio.get_running_loop().time()
+                t1 = asyncio.get_running_loop().time()
+                self.last_heartbeat_at = t1
+                self.last_heartbeat_rtt_ms = round(max(0.0, (t1 - t0) * 1000.0), 1)
             except RunnerRequestError:
                 conn.abort()  # reader sees EOF and reconnects
                 return

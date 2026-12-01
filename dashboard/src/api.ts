@@ -264,6 +264,29 @@ export type RunnerWarning = "zombies" | "no_init";
 // Known codes keep autocomplete; newer gateways may send codes this build does not know.
 export type RunnerWarningCode = RunnerWarning | (string & {});
 
+export type FleetRunner = {
+  site_id: string;
+  regions: string[];
+  egress_class?: string | null;
+  capacity?: number | null;
+  connected: boolean;
+  connected_since: string | null;
+  last_heartbeat_at: string | null;
+  /** Age of the last heartbeat when the gateway built this response; add client elapsed time for a live value. */
+  last_heartbeat_age_s?: number | null;
+  /** Round-trip time of the last heartbeat in ms (connected runners only). */
+  last_heartbeat_rtt_ms?: number | null;
+  /** Configured heartbeat interval in seconds. */
+  heartbeat_s?: number | null;
+  last_disconnected_at: string | null;
+  reconnects: number;
+  children: number;
+  fingerprints?: Record<string, string> | null;
+  drift?: string[] | null;
+  health?: RunnerHealth | null;
+  warnings?: RunnerWarningCode[];
+};
+
 export type FleetResponse = {
   gateway: {
     version: string;
@@ -273,22 +296,7 @@ export type FleetResponse = {
     fingerprints?: Record<string, string>;
     trace_url_template?: string | null;
   };
-  runners: Array<{
-    site_id: string;
-    regions: string[];
-    egress_class?: string | null;
-    capacity?: number | null;
-    connected: boolean;
-    connected_since: string | null;
-    last_heartbeat_at: string | null;
-    last_disconnected_at: string | null;
-    reconnects: number;
-    children: number;
-    fingerprints?: Record<string, string> | null;
-    drift?: string[] | null;
-    health?: RunnerHealth | null;
-    warnings?: RunnerWarningCode[];
-  }>;
+  runners: FleetRunner[];
   children: Array<{
     child_id: string;
     server: { id: string | null; slug: string | null };

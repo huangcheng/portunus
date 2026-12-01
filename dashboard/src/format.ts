@@ -30,6 +30,32 @@ export function fmtUptime(s: number): string {
   return `${Math.max(0, Math.floor(s))}s`;
 }
 
+export function fmtAge(seconds: number): string {
+  const s = Math.max(0, Math.floor(seconds));
+  if (s < 60) return `${s}s ago`;
+  if (s < 3600) {
+    const m = Math.floor(s / 60);
+    const rem = s % 60;
+    return rem ? `${m}m ${rem}s ago` : `${m}m ago`;
+  }
+  if (s < 86400) {
+    const h = Math.floor(s / 3600);
+    const m = Math.floor((s % 3600) / 60);
+    return m ? `${h}h ${m}m ago` : `${h}h ago`;
+  }
+  const d = Math.floor(s / 86400);
+  const h = Math.floor((s % 86400) / 3600);
+  return h ? `${d}d ${h}h ago` : `${d}d ago`;
+}
+
+export function fmtDurationMs(ms: number): string {
+  const v = Math.max(0, ms);
+  const rounded = Math.round(v);
+  if (rounded >= 1000) return `${(v / 1000).toFixed(2)}s`;
+  if (rounded >= 10) return `${rounded} ms`;
+  return `${v.toFixed(1)} ms`;
+}
+
 /** Only allow http(s) trace deep-links from the gateway template. */
 export function traceHref(template: string, traceId: string): string | null {
   if (!/^https?:\/\//i.test(template)) return null;
