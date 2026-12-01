@@ -608,7 +608,6 @@ th.text-right { text-align: right; }
   align-items: center;
   gap: 8px;
 }
-.apps-pagination-controls .ghost.sm,
 .apps-pagination-controls .outline.sm {
   min-width: 88px;
 }

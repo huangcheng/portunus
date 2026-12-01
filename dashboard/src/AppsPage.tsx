@@ -615,7 +615,7 @@ export function AppsPage() {
                   <div className="apps-pagination-controls">
                     <button
                       type="button"
-                      className="ghost sm"
+                      className="outline sm"
                       aria-disabled={safeGalleryPage <= 1}
                       onClick={() => {
                         if (safeGalleryPage <= 1) return;
