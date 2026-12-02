@@ -322,6 +322,7 @@ def test_egress_preferred_regions_for_catalog_slugs():
         "cloudflare",
         "linear",
         "dropbox",
+        "pcloud",
         "pikpak",
         "Yandex",
         "vivaldi-mail",

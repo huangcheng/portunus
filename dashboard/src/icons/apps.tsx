@@ -4,6 +4,7 @@ import { appInitial, appInitialHue } from "../appInitial";
 export type AppIconId =
   | "box"
   | "dropbox"
+  | "pcloud"
   | "nutstore"
   | "koofr"
   | "onedrive"
@@ -50,6 +51,7 @@ export function appIconIdForSlug(slug: string | undefined | null): AppIconId {
   if (!slug) return "generic";
   if (slug === "box") return "box";
   if (slug === "dropbox") return "dropbox";
+  if (slug === "pcloud") return "pcloud";
   if (slug === "nutstore") return "nutstore";
   if (slug === "koofr") return "koofr";
   if (slug === "onedrive") return "onedrive";
@@ -106,6 +108,7 @@ const OFFICIAL_ICON_FILES: Partial<Record<AppIconId, string>> = {
   ardot: "ardot.png",
   box: "box.svg",
   dropbox: "dropbox.svg",
+  pcloud: "pcloud.png",
   nutstore: "nutstore.png",
   koofr: "koofr.png",
   onedrive: "onedrive.svg",

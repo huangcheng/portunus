@@ -1,0 +1,24 @@
+slug = "pcloud"
+label = "pCloud"
+description = "pCloud files via the official remote MCP (browse, organize, share). OAuth 2.1 + DCR at mcp.pcloud.com; deleting is disabled by pCloud."
+connection = "oauth"
+egress = "overseas"
+popular = true
+categories = ["Storage"]
+tags = ["pcloud", "files", "storage", "oauth", "mcp"]
+sort_order = 21
+
+[spec]
+url = "https://mcp.pcloud.com/mcp"
+authorize_url = "https://mcp.pcloud.com/authorize"
+token_url = "https://mcp.pcloud.com/token"
+registration_endpoint = "https://mcp.pcloud.com/register"
+token_endpoint_auth_method = "none"
+# PRM: https://mcp.pcloud.com/.well-known/oauth-protected-resource/mcp
+resource = "https://mcp.pcloud.com/mcp"
+# No issuer: avoid RFC 9207 iss rejection if authorize omits iss (same caution as Vultr).
+# Origin anchoring on authorize_url still applies. scopes_supported is empty in AS metadata.
+scopes = []
+setup_hints = [
+  "Authorize opens pCloud OAuth (DCR — no Client ID to paste). Official MCP at https://mcp.pcloud.com/mcp — browse, upload, organize, share; delete is off. Docs: [pCloud MCP](https://help.pcloud.com/article/pcloud-mcp-server) · [announcement](https://blog.pcloud.com/pcloud-mcp-connect-claude-chatgpt/).",
+]
