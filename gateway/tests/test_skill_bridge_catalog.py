@@ -807,6 +807,110 @@ async def test_infisical_ensure_defaults_migrates_stdio_to_remote_oauth():
     assert tools == []
 
 
+@pytest.mark.anyio
+async def test_migrate_catalog_to_seed_oauth_box_rclone_hypothetical():
+    """Future Box oauth seed + rclone-stale row migrates via the shared helper (live seed stays stdio)."""
+    import uuid
+
+    from portunus_gateway.catalog import RCLONE_SHIM
+    from portunus_gateway.catalog_migrate import RCLONE_OAUTH_PURGE, migrate_catalog_to_seed_oauth
+    from portunus_gateway.db.models import Base, CatalogApp, Server, Tool, VaultEntry
+    from sqlalchemy import select
+    from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
+
+    engine = create_async_engine("sqlite+aiosqlite:///:memory:")
+    async with engine.begin() as conn:
+        await conn.run_sync(Base.metadata.create_all)
+    sf = async_sessionmaker(engine, expire_on_commit=False)
+
+    srv_id = uuid.uuid4()
+    async with sf() as s:
+        s.add(
+            CatalogApp(
+                id=uuid.uuid4(),
+                slug="box",
+                label="Box",
+                name="Box",
+                description="rclone",
+                connection="stdio",
+                popular=True,
+                categories=["Storage"],
+                tags=["box", "rclone"],
+                spec={"command": RCLONE_SHIM, "args": []},
+                sort_order=26,
+            )
+        )
+        s.add(
+            Server(
+                id=srv_id,
+                name="Box",
+                slug="box",
+                kind="stdio",
+                command=RCLONE_SHIM,
+                args=[],
+                recipe_slug="box",
+                enabled=True,
+                vault_version=1,
+            )
+        )
+        s.add(
+            VaultEntry(
+                server_id=srv_id,
+                name="RCLONE_REMOTE_CONFIG",
+                ciphertext=b"enc",
+                key_version=1,
+            )
+        )
+        s.add(Tool(server_id=srv_id, upstream_name="list", schema={}, schema_hash="h"))
+        await s.commit()
+
+    future_seed = {
+        "slug": "box",
+        "description": "Box via official remote MCP.",
+        "connection": "oauth",
+        "tags": ["box", "oauth", "mcp"],
+        "spec": {
+            "url": "https://mcp.box.com",
+            "authorize_url": "https://account.box.com/api/oauth2/authorize",
+            "token_url": "https://api.box.com/oauth2/token",
+            "token_endpoint_auth_method": "client_secret_basic",
+            "scopes": [],
+        },
+    }
+
+    async with sf() as s:
+        changed = await migrate_catalog_to_seed_oauth(
+            s,
+            slug="box",
+            seed=future_seed,
+            stale_row=lambda row: (
+                isinstance(row.spec, dict)
+                and (
+                    row.connection == "stdio" or row.spec.get("command") == RCLONE_SHIM
+                )
+            ),
+            stale_server=lambda srv: srv.kind == "stdio" and srv.command == RCLONE_SHIM,
+            purge_vault=RCLONE_OAUTH_PURGE,
+        )
+        assert changed is True
+        await s.commit()
+
+    async with sf() as s:
+        app_row = (await s.execute(select(CatalogApp).where(CatalogApp.slug == "box"))).scalar_one()
+        srv = (await s.execute(select(Server).where(Server.id == srv_id))).scalar_one()
+        vault = (await s.execute(select(VaultEntry).where(VaultEntry.server_id == srv_id))).scalars().all()
+        tools = (await s.execute(select(Tool).where(Tool.server_id == srv_id))).scalars().all()
+
+    assert app_row.connection == "oauth"
+    assert app_row.spec["url"] == "https://mcp.box.com"
+    assert srv.kind == "remote"
+    assert srv.url == "https://mcp.box.com"
+    assert srv.enabled is False
+    assert srv.vault_version == 2
+    assert vault == []
+    assert tools == []
+
+
 def test_doppler_stdio_seed_shape():
     from portunus_gateway.catalog import DEFAULT_APPS, egress_for_slug, validate_spec
 

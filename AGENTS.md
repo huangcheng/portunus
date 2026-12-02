@@ -22,11 +22,12 @@ If `ocr` is missing or broken, say so and stop — do not commit around the gate
 ## Catalog apps need TOML
 
 Every public Provider / App that operators can Connect must have a recipe file at
-`catalog/apps/<slug>.toml` (filename stem = slug), kept in parity with any
-`DEFAULT_APPS` seed in `gateway/portunus_gateway/catalog.py`.
+`catalog/apps/<slug>.toml` (filename stem = slug). Gateway Mode B generates
+`DEFAULT_APPS` from that TOML at load — do not hand-edit a Python seed list.
 
-`test_packaged_apps_cover_default_apps` enforces the mapping. When adding an app,
-follow `.cursor/skills/add-portunus-app/SKILL.md` (manifest + seed + TOML + icon).
+`test_packaged_apps_cover_default_apps` asserts the TOML → seed round-trip. When
+adding an app, follow `.cursor/skills/add-portunus-app/SKILL.md` (TOML + icon;
+skill_bridge also needs packaged manifest).
 
 ## Prefer remote API / MCP endpoints over CLIs
 

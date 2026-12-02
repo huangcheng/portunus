@@ -317,23 +317,32 @@ def create_gateway_app() -> FastAPI:
         await store.reload_from_db()  # authz is rebuilt from the DB on start (spec §3)
         # Single-operator: every active key may use every server.
         await authz.ensure_full_grants()
-        seeded = await a.state.catalog.ensure_defaults()
-        if seeded:
-            log.info("seeded %d catalog apps", seeded)
-        from .toml_catalog import load_apps_dir, resolve_apps_dir, set_loaded
+        from .catalog import set_default_apps
+        from .toml_catalog import (
+            catalog_mode,
+            load_apps_dir,
+            recipes_to_default_apps,
+            resolve_apps_dir,
+            set_loaded,
+        )
 
+        # TOML first: generate DEFAULT_APPS, then migrations/ensure_defaults use that list.
         apps_dir = resolve_apps_dir()
         if apps_dir is not None:
             try:
                 loaded = load_apps_dir(apps_dir)
                 set_loaded(loaded)
+                seeds = recipes_to_default_apps(loaded)
+                set_default_apps(seeds)
                 enabled = sum(1 for r in loaded.recipes if r.enabled)
                 log.info(
-                    "toml catalog %s digest=%s recipes=%d enabled=%d",
+                    "toml catalog %s mode=%s digest=%s recipes=%d enabled=%d seeds=%d",
                     apps_dir,
+                    catalog_mode(),
                     loaded.digest[:12],
                     len(loaded.recipes),
                     enabled,
+                    len(seeds),
                 )
                 a.state.toml_catalog = loaded
             except Exception:
@@ -341,6 +350,9 @@ def create_gateway_app() -> FastAPI:
                 set_loaded(None)
         else:
             set_loaded(None)
+        seeded = await a.state.catalog.ensure_defaults()
+        if seeded:
+            log.info("seeded %d catalog apps", seeded)
         pool.start()
         stop = asyncio.Event()
         retention_task = asyncio.create_task(retention_loop(stop), name="portunus-retention")

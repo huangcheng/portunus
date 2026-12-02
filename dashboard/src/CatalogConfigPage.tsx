@@ -3,7 +3,11 @@ import { api } from "./api";
 import { CatalogConfigForm } from "./CatalogConfigForm";
 import { AppBrandMark } from "./icons/apps";
 import { Icon } from "./icons/ui";
-import type { CatalogApp } from "./providers";
+import {
+  catalogMutationsAllowed,
+  sqlCatalogId,
+  type CatalogApp,
+} from "./providers";
 
 type Props = {
   catalog: CatalogApp[];
@@ -17,6 +21,7 @@ export function CatalogConfigPage({ catalog, onChanged }: Props) {
   const [creating, setCreating] = useState(false);
   const [error, setError] = useState("");
   const [deletingId, setDeletingId] = useState<string | null>(null);
+  const mutationsOk = catalogMutationsAllowed(catalog);
 
   const filtered = useMemo(() => {
     const q = query.trim().toLowerCase();
@@ -35,14 +40,19 @@ export function CatalogConfigPage({ catalog, onChanged }: Props) {
   const showForm = creating || !!editing;
 
   async function handleDelete(app: CatalogApp) {
+    const id = sqlCatalogId(app);
+    if (!id) {
+      setError("Cannot delete a TOML recipe from the dashboard; edit catalog/apps instead.");
+      return;
+    }
     if (!window.confirm(`Delete catalog app “${app.label}” (${app.slug})? Connected servers are not removed.`)) {
       return;
     }
     setError("");
-    setDeletingId(app.id);
+    setDeletingId(id);
     try {
-      await api.deleteApp(app.id);
-      if (editing?.id === app.id) setEditing(null);
+      await api.deleteApp(id);
+      if (editing && sqlCatalogId(editing) === id) setEditing(null);
       await onChanged();
     } catch (e) {
       setError((e as Error).message);
@@ -62,20 +72,24 @@ export function CatalogConfigPage({ catalog, onChanged }: Props) {
               <p className="section-kicker">Catalog</p>
               <h2 className="apps-section-title">Config-driven apps</h2>
               <p className="desc">
-                Edit recipes that power Connect. This does not create a live MCP server.
+                {mutationsOk
+                  ? "Edit recipes that power Connect. This does not create a live MCP server."
+                  : "Recipes are file-backed (catalog/apps). Edit TOML on disk; dashboard CRUD is disabled."}
               </p>
             </div>
-            <button
-              type="button"
-              className="primary sm"
-              onClick={() => {
-                setEditing(null);
-                setCreating(true);
-              }}
-            >
-              <Icon name="plus" size={14} />
-              New catalog app
-            </button>
+            {mutationsOk ? (
+              <button
+                type="button"
+                className="primary sm"
+                onClick={() => {
+                  setEditing(null);
+                  setCreating(true);
+                }}
+              >
+                <Icon name="plus" size={14} />
+                New catalog app
+              </button>
+            ) : null}
           </div>
 
           <label className="field apps-search catalog-config-search">
@@ -96,7 +110,7 @@ export function CatalogConfigPage({ catalog, onChanged }: Props) {
           ) : (
             <ul className="catalog-config-list">
               {filtered.map((app) => (
-                <li key={app.id} className="catalog-config-row">
+                <li key={app.slug} className="catalog-config-row">
                   <div className="catalog-config-row-main">
                     <AppBrandMark id={app.slug} label={app.label} />
                     <div>
@@ -113,25 +127,31 @@ export function CatalogConfigPage({ catalog, onChanged }: Props) {
                     </div>
                   </div>
                   <div className="catalog-config-row-actions">
-                    <button
-                      type="button"
-                      className="outline sm"
-                      onClick={() => {
-                        setCreating(false);
-                        setEditing(app);
-                      }}
-                    >
-                      Edit
-                    </button>
-                    <button
-                      type="button"
-                      className="ghost sm"
-                      disabled={deletingId === app.id}
-                      onClick={() => void handleDelete(app)}
-                    >
-                      <Icon name="trash" size={14} />
-                      Delete
-                    </button>
+                    {mutationsOk && sqlCatalogId(app) ? (
+                      <>
+                        <button
+                          type="button"
+                          className="outline sm"
+                          onClick={() => {
+                            setCreating(false);
+                            setEditing(app);
+                          }}
+                        >
+                          Edit
+                        </button>
+                        <button
+                          type="button"
+                          className="ghost sm"
+                          disabled={deletingId === sqlCatalogId(app)}
+                          onClick={() => void handleDelete(app)}
+                        >
+                          <Icon name="trash" size={14} />
+                          Delete
+                        </button>
+                      </>
+                    ) : (
+                      <span className="muted catalog-config-row-meta">Read-only</span>
+                    )}
                   </div>
                 </li>
               ))}

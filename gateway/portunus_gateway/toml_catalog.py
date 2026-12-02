@@ -18,7 +18,6 @@ from pydantic import ValidationError
 from yaml import YAMLError
 
 from .db.models import CATALOG_CONNECTIONS
-from .catalog import EGRESS_ANY, normalize_egress, validate_spec
 from .registry import RegistryError
 
 SLUG_RE = re.compile(r"^[a-z0-9-]{1,64}$")
@@ -259,6 +258,9 @@ def _normalize_env_defaults(raw: Any, secret_names: set[str]) -> dict[str, str]:
 
 
 def parse_recipe(path: Path, *, manifest_root: Path | None = None) -> Recipe:
+    # Lazy import: catalog bootstraps DEFAULT_APPS from this module at import time.
+    from .catalog import EGRESS_ANY, normalize_egress, validate_spec
+
     raw_bytes = path.read_bytes()
     if len(raw_bytes) > MAX_TOML_BYTES:
         raise CatalogVerifyError(f"{path.name} exceeds 512 KiB")
@@ -544,11 +546,40 @@ def set_loaded(catalog: LoadedCatalog | None) -> None:
 def catalog_mode() -> str:
     import os
 
-    mode = os.environ.get("PORTUNUS_CATALOG_MODE", "A").strip().upper()
-    return mode if mode in ("A", "B") else "A"
+    # Mode B: TOML is recipe SoT; SPA Connects by slug. Override with PORTUNUS_CATALOG_MODE=A.
+    mode = os.environ.get("PORTUNUS_CATALOG_MODE", "B").strip().upper()
+    return mode if mode in ("A", "B") else "B"
 
 
-def recipe_public_view(recipe: Recipe, *, catalog_mode: str = "A", id: str | None = None) -> dict[str, Any]:
+def recipes_to_default_apps(loaded: LoadedCatalog) -> list[dict[str, Any]]:
+    """Build DEFAULT_APPS-shaped seeds from enabled TOML recipes (Mode B generator)."""
+    out: list[dict[str, Any]] = []
+    for recipe in loaded.recipes:
+        if not recipe.enabled:
+            continue
+        out.append(
+            {
+                "slug": recipe.slug,
+                "label": recipe.label,
+                "name": recipe.label,
+                "description": recipe.description,
+                "connection": recipe.connection,
+                "popular": bool(recipe.popular),
+                "categories": list(recipe.categories),
+                "tags": list(recipe.tags),
+                "sort_order": int(recipe.sort_order),
+                "egress": recipe.egress,
+                "spec": dict(recipe.spec),
+            }
+        )
+    out.sort(key=lambda a: (int(a.get("sort_order", 0)), str(a["slug"])))
+    return out
+
+
+def recipe_public_view(
+    recipe: Recipe, *, mode: str | None = None, id: str | None = None
+) -> dict[str, Any]:
+    resolved = mode if mode is not None else catalog_mode()
     return {
         "id": id,
         "slug": recipe.slug,
@@ -561,7 +592,7 @@ def recipe_public_view(recipe: Recipe, *, catalog_mode: str = "A", id: str | Non
         "tags": list(recipe.tags),
         "sort_order": recipe.sort_order,
         "spec": dict(recipe.spec),
-        "catalog_mode": catalog_mode,
+        "catalog_mode": resolved,
         "egress": recipe.egress,
         "needs_egress": recipe.needs_egress,
         "arch_set": sorted(recipe.arch_set()),

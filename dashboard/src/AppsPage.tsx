@@ -592,7 +592,7 @@ export function AppsPage() {
                 const server = findLinkedServer(app, servers);
                 return (
                   <CatalogCard
-                    key={app.id}
+                    key={app.slug}
                     app={app}
                     server={server}
                     toolCount={server ? toolCounts[server.id] : undefined}
@@ -652,7 +652,7 @@ export function AppsPage() {
                 const server = findLinkedServer(app, servers);
                 return (
                   <CatalogCard
-                    key={app.id}
+                    key={app.slug}
                     app={app}
                     server={server}
                     toolCount={server ? toolCounts[server.id] : undefined}

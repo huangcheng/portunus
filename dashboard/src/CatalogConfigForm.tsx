@@ -6,6 +6,7 @@ import { httpUsesTokenFlow, isBasicAuth } from "./tokenPaste";
 import {
   WEBDAV_MCP_ARGS,
   WEBDAV_MCP_PACKAGE,
+  sqlCatalogId,
   type CatalogApp,
   type CatalogConnection,
 } from "./providers";
@@ -291,7 +292,11 @@ export function CatalogConfigForm({ initial, onSaved, onCancel }: Props) {
       }
       const bodySpec = buildSpec();
       if (editing && initial) {
-        const updated = await api.updateApp(initial.id, {
+        const id = sqlCatalogId(initial);
+        if (!id) {
+          throw new Error("Cannot update a TOML recipe from the dashboard; edit catalog/apps instead.");
+        }
+        const updated = await api.updateApp(id, {
           label: label.trim(),
           name: name.trim(),
           description: description.trim(),

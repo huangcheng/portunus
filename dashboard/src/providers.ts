@@ -8,7 +8,8 @@ export const WEBDAV_MCP_ARGS = ["-y", "--ignore-scripts", WEBDAV_MCP_PACKAGE] as
 export type CatalogConnection = "oauth" | "http" | "webdav" | "stdio" | "skill_bridge";
 
 export type CatalogApp = {
-  id: string;
+  /** Mode B: recipe slug. Mode A: SQL uuid, or null pre-Connect. */
+  id: string | null;
   slug: string;
   label: string;
   name: string;
@@ -19,7 +20,28 @@ export type CatalogApp = {
   tags: string[];
   spec: Record<string, unknown>;
   sort_order: number;
+  /** Present on GET /apps when TOML catalog is loaded. */
+  catalog_mode?: "A" | "B";
+  /** True when gateway rejects catalog POST/PATCH/DELETE (TOML loaded). */
+  catalog_readonly?: boolean;
 };
+
+const UUID_RE =
+  /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
+/** Mode A SQL catalog row id; null for Mode B slug ids / TOML-only recipes. */
+export function sqlCatalogId(app: Pick<CatalogApp, "id">): string | null {
+  return app.id && UUID_RE.test(app.id) ? app.id : null;
+}
+
+/** Dashboard CRUD only when the gateway says mutations are allowed. */
+export function catalogMutationsAllowed(catalog: CatalogApp[]): boolean {
+  // Empty list: hide create until GET /apps returns rows (avoids Mode B 410 flash).
+  if (catalog.length === 0) return false;
+  if (catalog.some((a) => a.catalog_readonly === true)) return false;
+  // No explicit flag (older gateway): UUID-shaped ids only.
+  return catalog.every((a) => sqlCatalogId(a) !== null);
+}
 
 /** @deprecated use CatalogApp — kept as alias while panels migrate */
 export type WellKnownApp = CatalogApp;

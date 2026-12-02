@@ -1,16 +1,18 @@
-Temporal.io---
+---
 name: add-portunus-app
 description: >-
   Add a Portunus Apps catalog service (oauth, http, webdav, stdio, or
   skill-bridge) the same way Quark/Guangyapan/WeRead were wired: packaged
-  manifest, DEFAULT_APPS seed, icons, runner skill tree, Connect auth, deploy
-  sync, and probe. Use when the user asks to add an app, catalog entry, skill,
-  drive, or MCP service to Portunus.
+  catalog TOML recipe, icons, runner skill tree, Connect auth, deploy sync, and
+  probe. Use when the user asks to add an app, catalog entry, skill, drive, or
+  MCP service to Portunus.
 ---
 
 # Add a Portunus App
 
-Ship a **catalog app** operators Connect in the dashboard. Prefer **seeded recipes** in `gateway/portunus_gateway/catalog.py` (`DEFAULT_APPS`) so deploys do not need a SPA rebuild to discover the app.
+Ship a **catalog app** operators Connect in the dashboard. Add
+`catalog/apps/<slug>.toml` (Mode B loads TOML → generated `DEFAULT_APPS`). Prefer
+remote OAuth/HTTP MCP over stdio/skill_bridge when the vendor offers one.
 
 ## Choose the connection
 
@@ -69,14 +71,14 @@ cd packages/portunus_skill_bridge && uv run python -c \
   'from portunus_skill_bridge.manifest import load_manifest; print(load_manifest("manifests/<slug>.example.yaml").name)'
 ```
 
-### 3. Seed `DEFAULT_APPS` **and** `catalog/apps/<slug>.toml`
+### 3. `catalog/apps/<slug>.toml` (recipe SoT)
 
-1. In `gateway/portunus_gateway/catalog.py`: `_load_packaged_manifest` (skill_bridge) + append `DEFAULT_APPS`.
-2. Add matching `catalog/apps/<slug>.toml` (filename stem = slug). skill_bridge uses
-   `spec.manifest = "<slug>.example.yaml"` + `secrets = ["ENV_NAME"]` (not inlined YAML).
-   Keep TOML and `DEFAULT_APPS` in parity — `test_packaged_apps_cover_default_apps` enforces it.
-`ensure_defaults()` **inserts missing `skill_bridge` / `http` / `oauth` / rclone-stdio seeds**
-and refreshes skill_bridge when tools/auth change.
+1. Add `catalog/apps/<slug>.toml` (filename stem = slug). skill_bridge uses
+   `spec.manifest = "<slug>.example.yaml"` + `secrets = ["ENV_NAME"]`.
+2. Gateway Mode B generates `DEFAULT_APPS` from TOML at load — no Python seed edit.
+   `test_packaged_apps_cover_default_apps` asserts the round-trip.
+3. `ensure_defaults()` still runs connector migrations and may upsert identity rows;
+   Apps listing comes from TOML when `PORTUNUS_CATALOG_MODE=B` (default).
 
 ### 4. Dashboard icon
 
@@ -110,10 +112,12 @@ Completion criteria for a skill_bridge app:
 
 ## Non–skill-bridge path
 
-1. Add `DEFAULT_APPS` entry with the right `connection` + `spec` (see peers in `catalog.py`).
+1. Add `catalog/apps/<slug>.toml` with the right `connection` + `spec` (see peers).
 2. Icon steps above.
-3. On empty DB: restart gateway → `ensure_defaults` seeds all. On existing DB: create the catalog row via operator API from the same fields (oauth/http/webdav are not auto-inserted later).
+3. Deploy/restart gateway (`deploy/gateway-deploy.sh`) so TOML loads.
 4. Connect in UI → Probe → Enable.
+
+**stdio/rclone → remote oauth:** change the seed to `connection = "oauth"`, then in `ensure_defaults` call `migrate_catalog_to_seed_oauth` ([`catalog_migrate.py`](../../../gateway/portunus_gateway/catalog_migrate.py)) with slug-specific `stale_row` / `stale_server` predicates (rclone: `command == RCLONE_SHIM`; npx: argv marker) and a `purge_vault` set. Reuse `RCLONE_OAUTH_PURGE` for shim pastes. Operator re-Connects after migrate.
 
 ## Hard rules
 

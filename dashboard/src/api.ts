@@ -130,7 +130,8 @@ export type OAuthConfig = {
 };
 
 export type CatalogAppRow = {
-  id: string;
+  /** Mode B: recipe slug. Mode A: SQL uuid string, or null pre-Connect. */
+  id: string | null;
   slug: string;
   label: string;
   name: string;
@@ -141,6 +142,8 @@ export type CatalogAppRow = {
   tags: string[];
   spec: Record<string, unknown>;
   sort_order: number;
+  catalog_mode?: "A" | "B";
+  catalog_readonly?: boolean;
 };
 
 export type OAuthBody = {

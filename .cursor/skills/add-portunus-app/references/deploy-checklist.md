@@ -4,23 +4,18 @@ Use your own SSH host aliases / inventory. Below, `$GATEWAY` is the host that ru
 
 ## Sync code
 
-Gateway (bind-mounted overlays + packaged skill_bridge inside the container):
+Gateway (bind-mounted overlays + SPA + catalog TOML + `ensure_defaults`):
 
 ```bash
-ROOT=/path/to/portunus
-GATEWAY=your-gateway-host
-STACK=/path/on/remote/to/portunus   # remote compose / overlay root
-
-rsync -az --exclude '__pycache__' --exclude '*.pyc' \
-  "$ROOT/gateway/portunus_gateway/" "$GATEWAY:$STACK/gateway/portunus_gateway/"
-rsync -az --exclude '__pycache__' --exclude '*.pyc' --exclude '.venv' --exclude 'tests' \
-  "$ROOT/packages/portunus_skill_bridge/" "$GATEWAY:$STACK/packages/portunus_skill_bridge/"
-rsync -az --delete "$ROOT/dashboard/dist/" "$GATEWAY:$STACK/dashboard/dist/"
-
-ssh "$GATEWAY" "docker cp $STACK/packages/portunus_skill_bridge/. \
-  portunus-portunus-1:/app/packages/portunus_skill_bridge/
-  docker restart portunus-portunus-1"
+# Defaults: HOST=vultr STACK=/opt/stacks/portunus CONTAINER=portunus-portunus-1
+deploy/gateway-deploy.sh
+# Flags: --no-build  --no-restart  --skip-ensure
+# Env:   PORTUNUS_GATEWAY_HOST  PORTUNUS_STACK  PORTUNUS_GATEWAY_CONTAINER
 ```
+
+This builds the dashboard, rsyncs `gateway/portunus_gateway/`, `catalog/apps/`,
+`packages/portunus_skill_bridge/`, and `dashboard/dist/`, restarts the gateway,
+waits for `/healthz`, then runs `CatalogStore.ensure_defaults()`.
 
 Runners (**required** after any `portunus_runner`, `portunus_shared` or `portunus_skill_bridge` change):
 
@@ -40,17 +35,10 @@ Dashboard: `cd dashboard && npm run build`, then rsync `dist/` (and `public/icon
 
 ## Refresh catalog
 
-After gateway is up:
+`deploy/gateway-deploy.sh` already runs `ensure_defaults`. To re-run alone:
 
 ```bash
-docker exec portunus-portunus-1 python -c '
-import asyncio
-from portunus_gateway.catalog import CatalogStore
-from portunus_gateway.db.session import async_session
-async def main():
-    print("seed", await CatalogStore(async_session).ensure_defaults())
-asyncio.run(main())
-'
+deploy/gateway-deploy.sh --no-build --no-restart
 ```
 
 Confirm the slug row exists and `spec.manifest.auth` matches the packaged YAML.
@@ -74,7 +62,7 @@ Confirm the slug row exists and `spec.manifest.auth` matches the packaged YAML.
 | Auth OK on host CLI, fails in Connect | Missing `cli.provision` / binary not inside runner container; or keyring-only session (use file store under `STATE_DIR`) |
 | Tiny icon | Slug missing from 48×48 `.app-brand-image` CSS list |
 | Wrong brand mark | Used parent-account favicon instead of product apple-touch / logo |
-| Catalog missing new oauth/http app on live DB | `ensure_defaults` only auto-adds **skill_bridge** after first seed — create via API |
+| Catalog missing new oauth/http app on live DB | Gateway code stale — re-run `deploy/gateway-deploy.sh` so `ensure_defaults` inserts the seed |
 | Still 1 old tool after expanding manifest | `ensure_defaults` refresh + **Probe** again on the connected server |
 
 ## Local package check on a runner

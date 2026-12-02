@@ -11,6 +11,9 @@ sort_order = 26
 [spec]
 command = "/var/lib/portunus/skills/rclone-shim/shim"
 args = []
+setup_hints = [
+  "Hosted MCP at mcp.box.com needs a Box Developer Console app or Admin Integrations OAuth client — personal free accounts cannot register those; stay on rclone until you have credentials. Docs: [rclone box](https://rclone.org/box/) · [Box MCP](https://developer.box.com/guides/box-mcp).",
+]
 
 [[spec.env]]
 name = "RCLONE_REMOTE_CONFIG"

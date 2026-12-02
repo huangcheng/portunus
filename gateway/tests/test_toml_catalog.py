@@ -127,15 +127,20 @@ def test_install_script_xor_requires_arch_or_by_arch(tmp_path: Path) -> None:
 
 
 def test_packaged_apps_cover_default_apps() -> None:
-    """Every DEFAULT_APPS slug has a parsing TOML recipe under catalog/apps/."""
-    from portunus_gateway.catalog import DEFAULT_APPS
-    from portunus_gateway.toml_catalog import load_apps_dir, packaged_apps_dir
+    """DEFAULT_APPS is generated from enabled packaged TOML (round-trip)."""
+    from portunus_gateway.catalog import DEFAULT_APPS, refresh_default_apps_from_toml
+    from portunus_gateway.toml_catalog import (
+        load_apps_dir,
+        packaged_apps_dir,
+        recipes_to_default_apps,
+    )
 
     apps_dir = packaged_apps_dir()
     loaded = load_apps_dir(apps_dir)
-    enabled = {r.slug for r in loaded.recipes if r.enabled}
-    want = {a["slug"] for a in DEFAULT_APPS}
-    assert want <= enabled, f"missing TOML recipes: {sorted(want - enabled)}"
+    generated = recipes_to_default_apps(loaded)
+    refresh_default_apps_from_toml(apps_dir)
+    assert {a["slug"] for a in DEFAULT_APPS} == {a["slug"] for a in generated}
+    assert len(DEFAULT_APPS) == len(generated)
     # Intentional delists use enabled=false in TOML; other disable reasons are bugs.
     disabled = [r for r in loaded.recipes if not r.enabled]
     unexpected = [
@@ -145,6 +150,27 @@ def test_packaged_apps_cover_default_apps() -> None:
     ]
     assert not unexpected, unexpected
     assert "tencentcloud" in {r.slug for r in disabled}
+    assert "tencentcloud" not in {a["slug"] for a in DEFAULT_APPS}
+
+
+def test_recipes_to_default_apps_maps_pcloud_oauth_url() -> None:
+    from portunus_gateway.toml_catalog import load_apps_dir, packaged_apps_dir, recipes_to_default_apps
+
+    loaded = load_apps_dir(packaged_apps_dir())
+    apps = recipes_to_default_apps(loaded)
+    pcloud = next(a for a in apps if a["slug"] == "pcloud")
+    assert pcloud["connection"] == "oauth"
+    assert pcloud["spec"]["url"] == "https://mcp.pcloud.com/mcp"
+    assert pcloud["egress"] == "overseas"
+
+
+def test_catalog_mode_defaults_to_b(monkeypatch) -> None:
+    from portunus_gateway import toml_catalog
+
+    monkeypatch.delenv("PORTUNUS_CATALOG_MODE", raising=False)
+    assert toml_catalog.catalog_mode() == "B"
+    monkeypatch.setenv("PORTUNUS_CATALOG_MODE", "A")
+    assert toml_catalog.catalog_mode() == "A"
 
 
 def test_skill_bridge_toml_secrets_are_objects() -> None:
@@ -160,7 +186,7 @@ def test_skill_bridge_toml_secrets_are_objects() -> None:
     assert set(by_name) == {"IMA_OPENAPI_CLIENTID", "IMA_OPENAPI_APIKEY"}
     assert by_name["IMA_OPENAPI_CLIENTID"]["label"] == "IMA Client ID"
     assert by_name["IMA_OPENAPI_APIKEY"]["label"] == "IMA API Key"
-    view = recipe_public_view(ima, catalog_mode="A", id="ima")
+    view = recipe_public_view(ima, mode="A", id="ima")
     assert {s["name"] for s in view["spec"]["secrets"]} == set(by_name)
 
 

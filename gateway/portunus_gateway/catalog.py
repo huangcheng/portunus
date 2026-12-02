@@ -217,1282 +217,10 @@ PROTON_DRIVE_SKILL_ROOT = "/var/lib/portunus/skills/proton-drive"
 PROTON_DRIVE_STATE_DIR = "/var/lib/portunus/skill-state/proton-drive"
 AGENT_MAIL_SKILL_ROOT = "/var/lib/portunus/skills/agent-mail"
 AGENT_MAIL_STATE_DIR = "/var/lib/portunus/skill-state/agent-mail"
-# Seeded once when the table is empty. Operators can edit/delete afterward.
-# ``categories`` drive browse filters (Composio-style); ``tags`` are freeform chips.
-DEFAULT_APPS: list[dict[str, Any]] = [
-    {
-        "slug": "ardot",
-        "label": "Ardot",
-        "name": "Ardot",
-        "description": "Tencent Design Ardot — read/write design files via remote MCP.",
-        "connection": "oauth",
-        "popular": True,
-        "categories": ["Design"],
-        "tags": ["oauth", "mcp", "design"],
-        "sort_order": 10,
-        "spec": {
-            "url": "https://ardot.tencent.com/mcp",
-            "authorize_url": "https://ardot.tencent.com/oauth/authorize",
-            "token_url": "https://ardot.tencent.com/oauth/token",
-            "scopes": ["mcp:use"],
-            "resource": "https://ardot.tencent.com/mcp",
-            "registration_endpoint": "https://ardot.tencent.com/oauth/register",
-            "token_endpoint_auth_method": "none",
-        },
-    },
-    {
-        "slug": "github",
-        "label": "GitHub",
-        "name": "GitHub",
-        "description": (
-            "GitHub remote MCP (api.githubcopilot.com). OAuth via your GitHub OAuth App "
-            "or GitHub App — paste Client ID/secret at Connect (no DCR)."
-        ),
-        "connection": "oauth",
-        "popular": True,
-        "categories": ["Developer Tools"],
-        "tags": ["github", "oauth", "mcp", "repos"],
-        "sort_order": 15,
-        "spec": {
-            "url": "https://api.githubcopilot.com/mcp/",
-            "authorize_url": "https://github.com/login/oauth/authorize",
-            "token_url": "https://github.com/login/oauth/access_token",
-            "token_endpoint_auth_method": "client_secret_post",
-            "resource": "https://api.githubcopilot.com/mcp/",
-            "scopes": [
-                "repo",
-                "read:org",
-                "read:user",
-                "user:email",
-                "gist",
-                "notifications",
-                "read:packages",
-                "read:project",
-            ],
-            "setup_hints": [
-                (
-                    "Create a GitHub [OAuth App](https://github.com/settings/developers) or "
-                    "[GitHub App](https://docs.github.com/en/apps/creating-github-apps/"
-                    "about-creating-github-apps/about-creating-github-apps) (no DCR). "
-                    "Set the callback to the Redirect URI below. "
-                    "[MCP setup docs](https://github.com/github/github-mcp-server)."
-                ),
-            ],
-        },
-    },
-    {
-        "slug": "cloudflare",
-        "label": "Cloudflare",
-        "name": "Cloudflare",
-        "description": (
-            "Cloudflare API MCP (Code Mode search/execute/docs) via OAuth. "
-            "Maps to https://mcp.cloudflare.com/mcp from Cloudflare agent-setup."
-        ),
-        "connection": "oauth",
-        "popular": True,
-        "categories": ["Developer Tools"],
-        "tags": ["cloudflare", "oauth", "mcp", "workers"],
-        "sort_order": 16,
-        "spec": {
-            "url": "https://mcp.cloudflare.com/mcp",
-            "authorize_url": "https://mcp.cloudflare.com/authorize",
-            "token_url": "https://mcp.cloudflare.com/token",
-            "registration_endpoint": "https://mcp.cloudflare.com/register",
-            "token_endpoint_auth_method": "none",
-            "resource": "https://mcp.cloudflare.com/mcp",
-            "issuer": "https://mcp.cloudflare.com",
-            "scopes": ["user:read", "account:read", "offline_access"],
-            "setup_hints": [
-                (
-                    "Authorize opens Cloudflare OAuth. Agent skills from "
-                    "[cloudflare/skills](https://github.com/cloudflare/skills) stay in the IDE; "
-                    "this app is remote MCP at mcp.cloudflare.com. Setup: "
-                    "[agent-setup/prompt.md](https://developers.cloudflare.com/agent-setup/prompt.md)."
-                ),
-            ],
-        },
-    },
-    {
-        "slug": "linear",
-        "label": "Linear",
-        "name": "Linear",
-        "description": (
-            "Linear remote MCP (issues, projects, comments) via OAuth 2.1 + DCR "
-            "at mcp.linear.app."
-        ),
-        "connection": "oauth",
-        "egress": "overseas",
-        "popular": True,
-        "categories": ["Productivity"],
-        "tags": ["linear", "oauth", "mcp", "issues", "projects"],
-        "sort_order": 24,
-        "spec": {
-            "url": "https://mcp.linear.app/mcp",
-            "authorize_url": "https://mcp.linear.app/authorize",
-            "token_url": "https://mcp.linear.app/token",
-            "registration_endpoint": "https://mcp.linear.app/register",
-            "token_endpoint_auth_method": "none",
-            "resource": "https://mcp.linear.app/mcp",
-            "issuer": "https://mcp.linear.app",
-            "scopes": ["read", "write"],
-            "setup_hints": [
-                (
-                    "Authorize opens Linear OAuth (DCR — no Client ID to paste). "
-                    "Read-write MCP at https://mcp.linear.app/mcp. For read-only, use "
-                    "/mcp/readonly or request only the `read` scope. Docs: "
-                    "[linear.app/docs/mcp](https://linear.app/docs/mcp)."
-                ),
-            ],
-        },
-    },
-    {
-        "slug": "aliyun",
-        "label": "阿里云",
-        "name": "阿里云",
-        "description": (
-            "Alibaba Cloud OpenAPI MCP (Core Streamable HTTP) via Custom OAuth. "
-            "Paste Core URL + RAM OAuth Client ID (Aliyun DCR ignores custom redirects; "
-            "OAuth 2.1 apps have no secret)."
-        ),
-        "connection": "oauth",
-        "egress": "domestic",
-        "popular": True,
-        "categories": ["Developer Tools"],
-        "tags": ["aliyun", "alibaba", "oauth", "mcp", "openapi"],
-        "sort_order": 17,
-        "spec": {
-            "url_from_operator": True,
-            # Aliyun only returns refresh_token when access_type=offline (default online).
-            "authorize_url": (
-                "https://signin.aliyun.com/oauth2/v1/auth?access_type=offline"
-            ),
-            "token_url": "https://oauth.aliyun.com/v1/token",
-            # Aliyun /register always returns the official client_id and does NOT bind
-            # custom redirect_uris → redirect_uri_mismatch for Portunus public callback.
-            # Operator creates a RAM OAuth 2.1 Web/Native app (no client_secret — PKCE)
-            # with our callback, then selects it as Custom OAuth on Core.
-            "token_endpoint_auth_method": "none",
-            "resource": "https://openapi-mcp.cn-hangzhou.aliyuncs.com",
-            # No issuer: Aliyun omits RFC 9207 iss on the authorize redirect
-            # (callback got=''), so an explicit issuer rejects every success.
-            # Origin anchoring on authorize_url (signin.aliyun.com) still applies.
-            "scopes": ["openid", "/acs/mcp-server"],
-            "setup_hints": [
-                (
-                    "1) RAM → OAuth 企业应用: OAuth 2.1 Web/Native, callback "
-                    "``https://portunus.wuhan.dev/api/oauth/callback``, scope "
-                    "``/acs/mcp-server`` (no secret — PKCE). "
-                    "2) [api.aliyun.com/mcp](https://api.aliyun.com/mcp) Core → 自定义 OAuth "
-                    "→ that app; copy Streamable HTTP URL. "
-                    "3) Connect: paste URL + Client ID, Authorize "
-                    "(offline access so ``oauth-refresh`` can renew the ~1h access token)."
-                ),
-            ],
-        },
-    },
-    {
-        "slug": "vultr",
-        "label": "Vultr",
-        "name": "Vultr",
-        "description": (
-            "Vultr hosted MCP (read-only infrastructure, billing, and account tools) via OAuth."
-        ),
-        "connection": "oauth",
-        "popular": True,
-        "categories": ["Developer Tools"],
-        "tags": ["vultr", "oauth", "mcp", "cloud"],
-        "sort_order": 18,
-        "spec": {
-            "url": "https://mcp.vultr.com/mcp",
-            "authorize_url": "https://mcp.vultr.com/authorize",
-            "token_url": "https://mcp.vultr.com/token",
-            "registration_endpoint": "https://mcp.vultr.com/register",
-            "token_endpoint_auth_method": "none",
-            # Protected-resource metadata advertises https://mcp.vultr.com/ — not …/mcp.
-            # Wrong resource makes Vultr authorize return server_error immediately.
-            "resource": "https://mcp.vultr.com/",
-            # No issuer: Vultr omits RFC 9207 iss on the authorize redirect, so an
-            # explicit issuer rejects every successful callback. Origin anchoring
-            # on authorize_url still applies via OAuthStore.
-            "scopes": [],
-            "setup_hints": [
-                (
-                    "Org admin must enable MCP and attach the Use MCP policy. Docs: "
-                    "[Vultr MCP overview]"
-                    "(https://docs.vultr.com/reference/mcp-server/overview)."
-                ),
-            ],
-        },
-    },
-    {
-        "slug": "vercel",
-        "label": "Vercel",
-        "name": "Vercel",
-        "description": (
-            "Vercel official remote MCP (projects, deployments, docs, analytics) via OAuth."
-        ),
-        "connection": "oauth",
-        "popular": True,
-        "categories": ["Developer Tools"],
-        "tags": ["vercel", "oauth", "mcp", "deploy"],
-        "sort_order": 19,
-        "spec": {
-            "url": "https://mcp.vercel.com/",
-            "authorize_url": "https://vercel.com/oauth/authorize",
-            "token_url": "https://vercel.com/api/login/oauth/token",
-            # Vercel rejects unapproved DCR redirect URIs; use Client ID Metadata Document.
-            "use_cimd": True,
-            "token_endpoint_auth_method": "none",
-            # Protected-resource metadata advertises the trailing slash.
-            "resource": "https://mcp.vercel.com/",
-            # No issuer: Vercel omits RFC 9207 iss on the authorize redirect
-            # (callback got=''), so an explicit issuer rejects every success.
-            # PRM lists only openid; AS still supports offline_access for refresh tokens.
-            "scopes": ["openid", "offline_access"],
-            "setup_hints": [
-                (
-                    "Authorize uses Portunus CIMD (no Vercel client review). "
-                    "Reauthorize after scope changes so Vercel issues a refresh token. "
-                    "Docs: "
-                    "[vercel.com/docs/agent-resources/vercel-mcp]"
-                    "(https://vercel.com/docs/agent-resources/vercel-mcp)."
-                ),
-            ],
-        },
-    },
-    {
-        "slug": "fastmail",
-        "label": "Fastmail",
-        "name": "Fastmail",
-        "description": (
-            "Fastmail official remote MCP (mail, contacts, calendars). "
-            "Connect with an MCP API token."
-        ),
-        "connection": "oauth",
-        "popular": True,
-        "categories": ["Productivity"],
-        "tags": ["fastmail", "email", "oauth", "mcp"],
-        "sort_order": 21,
-        "spec": {
-            "url": "https://api.fastmail.com/mcp",
-            "authorize_url": "https://api.fastmail.com/oauth/authorize",
-            # Fastmail's token endpoint path is /oauth/refresh (AS metadata).
-            "token_url": "https://api.fastmail.com/oauth/refresh",
-            # Public https redirect URIs are not accepted via CIMD/DCR; Connect
-            # is MCP API token only (Fastmail partnerships for registered clients).
-            "allow_bearer_token": True,
-            "token_endpoint_auth_method": "none",
-            "resource": "https://api.fastmail.com/mcp",
-            "scopes": [
-                "https://www.fastmail.com/dev/mcp",
-                "offline_access",
-            ],
-            "setup_hints": [
-                (
-                    "Paste an MCP API token from Settings → Privacy & Security → "
-                    "Manage API tokens → Type **MCP**, then Save token. "
-                    "Docs: "
-                    "[Connecting AI tools via Fastmail's MCP server]"
-                    "(https://www.fastmail.help/hc/en-us/articles/"
-                    "15869557281295-Connecting-AI-tools-via-Fastmail-s-MCP-server)."
-                ),
-            ],
-        },
-    },
-    {
-        "slug": "infisical",
-        "label": "Infisical",
-        "name": "Infisical",
-        "description": (
-            "Infisical secrets manager via official remote MCP (Streamable HTTP + "
-            "OAuth CIMD). One-click Authorize for Infisical Cloud (US)."
-        ),
-        "connection": "oauth",
-        "egress": "any",
-        "popular": True,
-        "categories": ["Developer Tools"],
-        "tags": ["infisical", "secrets", "oauth", "mcp"],
-        "sort_order": 22,
-        "spec": {
-            "url": "https://app.infisical.com/api/mcp",
-            "authorize_url": "https://app.infisical.com/api/v1/oauth/authorize",
-            "token_url": "https://app.infisical.com/api/v1/oauth/token",
-            "use_cimd": True,
-            "token_endpoint_auth_method": "none",
-            "resource": "https://app.infisical.com/api/mcp",
-            "scopes": ["secrets:describe", "secrets:read", "secrets:write"],
-            "setup_hints": [
-                (
-                    "Click **Authorize** to sign in to Infisical Cloud (US) via OAuth "
-                    "CIMD — no client ID or Machine Identity needed. For EU "
-                    "(`eu.infisical.com/api/mcp`) or self-hosted (`<host>/api/mcp`), "
-                    "edit `catalog/apps/infisical.toml` on the gateway host and restart. "
-                    "[Docs](https://infisical.com/docs/documentation/platform/mcp-server)"
-                ),
-            ],
-        },
-    },
-    {
-        "slug": "doppler",
-        "label": "Doppler",
-        "name": "Doppler",
-        "description": (
-            "Doppler secrets manager MCP (projects, configs, secrets) via a "
-            "service token. Scope the token read-only in Doppler."
-        ),
-        "connection": "stdio",
-        "egress": "overseas",
-        "popular": True,
-        "categories": ["Developer Tools"],
-        "tags": ["doppler", "secrets", "stdio", "mcp"],
-        "sort_order": 23,
-        "spec": {
-            "command": "npx",
-            # Trailing --read-only is rejected by argv grammar; use a read-only token.
-            "args": ["-y", "--ignore-scripts", "@dopplerhq/mcp-server@1.0.5"],
-            "env": [
-                {
-                    "name": "DOPPLER_TOKEN",
-                    "label": "Service Token",
-                    "secret": True,
-                },
-            ],
-            "setup_hints": [
-                (
-                    "Create a scoped Service Token in Doppler (Workplace → Access); "
-                    "prefer read-only. Docs: "
-                    "[Doppler MCP Server](https://docs.doppler.com/docs/mcp). "
-                    "Connect either Doppler or Infisical as your secrets backend — not both."
-                ),
-            ],
-        },
-    },
-    {
-        "slug": "dropbox",
-        "label": "Dropbox",
-        "name": "Dropbox",
-        "description": "Files, sharing, and file requests via Dropbox MCP.",
-        "connection": "oauth",
-        "popular": True,
-        "categories": ["Storage"],
-        "tags": ["oauth", "files", "storage"],
-        "sort_order": 20,
-        "spec": {
-            "url": "https://mcp.dropbox.com/mcp",
-            # Dropbox only returns refresh_token when token_access_type=offline.
-            "authorize_url": "https://www.dropbox.com/oauth2/authorize?token_access_type=offline",
-            "token_url": "https://api.dropboxapi.com/oauth2/token",
-            "token_endpoint_auth_method": "client_secret_basic",
-            "scopes": [
-                "account_info.read",
-                "files.metadata.read",
-                "files.content.read",
-                "files.content.write",
-                "sharing.read",
-                "sharing.write",
-                "file_requests.read",
-                "file_requests.write",
-            ],
-        },
-    },
-    {
-        "slug": "pcloud",
-        "label": "pCloud",
-        "name": "pCloud",
-        "description": (
-            "pCloud files via the official remote MCP (browse, organize, share). "
-            "OAuth 2.1 + DCR at mcp.pcloud.com; deleting is disabled by pCloud."
-        ),
-        "connection": "oauth",
-        "popular": True,
-        "categories": ["Storage"],
-        "tags": ["pcloud", "files", "storage", "oauth", "mcp"],
-        "sort_order": 21,
-        "spec": {
-            "url": "https://mcp.pcloud.com/mcp",
-            "authorize_url": "https://mcp.pcloud.com/authorize",
-            "token_url": "https://mcp.pcloud.com/token",
-            "registration_endpoint": "https://mcp.pcloud.com/register",
-            "token_endpoint_auth_method": "none",
-            # PRM: …/.well-known/oauth-protected-resource/mcp → resource …/mcp.
-            "resource": "https://mcp.pcloud.com/mcp",
-            # No issuer: avoid RFC 9207 iss rejection if authorize omits iss
-            # (same caution as Vultr). Origin anchoring on authorize_url applies.
-            # AS scopes_supported is empty.
-            "scopes": [],
-            "setup_hints": [
-                (
-                    "Authorize opens pCloud OAuth (DCR — no Client ID to paste). "
-                    "Official MCP at https://mcp.pcloud.com/mcp — browse, upload, "
-                    "organize, share; delete is off. Docs: "
-                    "[pCloud MCP](https://help.pcloud.com/article/pcloud-mcp-server) · "
-                    "[announcement](https://blog.pcloud.com/pcloud-mcp-connect-claude-chatgpt/)."
-                ),
-            ],
-        },
-    },
-    {
-        "slug": "proton-drive",
-        "label": "Proton Drive",
-        "name": "Proton Drive",
-        "description": (
-            "Proton Drive via official CLI (skill-bridge): browser Connect, then "
-            "list/upload/download/share. No hosted MCP; prefers overseas runners."
-        ),
-        "connection": "skill_bridge",
-        "egress": "overseas",
-        "popular": True,
-        "categories": ["Storage"],
-        "tags": ["proton", "drive", "json_cli", "oauth_link"],
-        "sort_order": 22,
-        "spec": {
-            "manifest": PROTON_DRIVE_MANIFEST,
-            "secrets": [],
-            "env_defaults": {
-                "SKILL_ROOT": PROTON_DRIVE_SKILL_ROOT,
-                "STATE_DIR": PROTON_DRIVE_STATE_DIR,
-                "PROTON_DRIVE_BIN": "/usr/local/bin/proton-drive",
-                "PROTON_DRIVE_CREDENTIALS_STORE": "unsafe_file",
-            },
-            "setup_hints": [
-                (
-                    "Connect opens a Proton account.proton.me sign-in link (another device is fine). "
-                    "CLI docs: [proton.me/support/drive-cli](https://proton.me/support/drive-cli). "
-                    "Fleet sync installs `/usr/local/bin/proton-drive` into runners; Contabo already "
-                    "has the host binary."
-                ),
-            ],
-        },
-    },
-    {
-        "slug": "agent-mail",
-        "label": "Agent Mail",
-        "name": "Agent Mail",
-        "description": (
-            "Tencent Agent Mail (Agently) via official CLI (skill-bridge): browser Connect, "
-            "then list/read/search/send mail. No hosted MCP; prefers domestic runners."
-        ),
-        "connection": "skill_bridge",
-        "egress": "domestic",
-        "popular": True,
-        "categories": ["Productivity"],
-        "tags": ["tencent", "mail", "json_cli", "oauth_link", "agently"],
-        "sort_order": 23,
-        "spec": {
-            "manifest": AGENT_MAIL_MANIFEST,
-            "secrets": [],
-            "env_defaults": {
-                "SKILL_ROOT": AGENT_MAIL_SKILL_ROOT,
-                "STATE_DIR": AGENT_MAIL_STATE_DIR,
-            },
-            "setup_hints": [
-                (
-                    "Connect opens an Agent Mail authorize link (WeChat / QQ Mail OAuth; another "
-                    "device is fine). CLI docs: "
-                    "[agent.qq.com/doc/cli-setup.md](https://agent.qq.com/doc/cli-setup.md). "
-                    "Runners need Node + `agently-cli` on PATH (or npx). Connect pins "
-                    "HOME=STATE_DIR so the CLI keychain/session matches tool calls."
-                ),
-            ],
-        },
-    },
-    {
-        "slug": "qqmail-imap",
-        "label": "QQ Mail",
-        "name": "QQ Mail",
-        "description": (
-            "QQ Mail via Himalaya IMAP/SMTP (shared himalaya-shim). Paste address + 授权码 "
-            "— not the login password."
-        ),
-        "connection": "skill_bridge",
-        "egress": "domestic",
-        "popular": True,
-        "categories": ["Productivity"],
-        "tags": ["qqmail", "qq", "mail", "imap", "smtp", "himalaya"],
-        "sort_order": 24,
-        "spec": {
-            "manifest": HIMALAYA_MANIFEST,
-            "secrets": [
-                {"name": "MAIL_ADDRESS", "label": "QQ Mail address", "secret": False},
-                {
-                    "name": "MAIL_PASSWORD",
-                    "label": "授权码 (IMAP/SMTP app password)",
-                    "secret": True,
-                },
-            ],
-            "env_defaults": {
-                "IMAP_URL": "imaps://imap.qq.com:993",
-                "SMTP_URL": "smtps://smtp.qq.com:465",
-                "SKILL_ROOT": HIMALAYA_SHIM_ROOT,
-                "STATE_DIR": "/var/lib/portunus/skill-state/qqmail-imap",
-            },
-            "setup_hints": [
-                (
-                    "In QQ Mail settings enable IMAP/SMTP and create an 授权码 "
-                    "(client authorization code). Paste your QQ address and that code at "
-                    "Connect — not your account login password. Hosts default to imap.qq.com / "
-                    "smtp.qq.com. Docs: [help.mail.qq.com](https://service.mail.qq.com/)."
-                ),
-            ],
-        },
-    },
-    {
-        "slug": "vivaldi-mail",
-        "label": "Vivaldi Mail",
-        "name": "Vivaldi Mail",
-        "description": (
-            "Vivaldi.net webmail via Himalaya IMAP/SMTP (shared himalaya-shim). "
-            "Paste address + password (or app password if 2FA is on)."
-        ),
-        "connection": "skill_bridge",
-        "egress": "overseas",
-        "popular": True,
-        "categories": ["Productivity"],
-        "tags": ["vivaldi", "mail", "imap", "smtp", "himalaya"],
-        "sort_order": 27,
-        "spec": {
-            "manifest": HIMALAYA_MANIFEST,
-            "secrets": [
-                {"name": "MAIL_ADDRESS", "label": "Vivaldi Mail address", "secret": False},
-                {
-                    "name": "MAIL_PASSWORD",
-                    "label": "Password or app password",
-                    "secret": True,
-                },
-            ],
-            "env_defaults": {
-                "IMAP_URL": "imaps://imap.vivaldi.net:993",
-                "SMTP_URL": "smtps://smtp.vivaldi.net:465",
-                "SKILL_ROOT": HIMALAYA_SHIM_ROOT,
-                "STATE_DIR": "/var/lib/portunus/skill-state/vivaldi-mail",
-            },
-            "setup_hints": [
-                (
-                    "Use your full ``@vivaldi.net`` address. With 2FA off, the account "
-                    "password works; with 2FA on, create an app password on Vivaldi.net. "
-                    "Hosts default to imap.vivaldi.net / smtp.vivaldi.net. Docs: "
-                    "[help.vivaldi.com](https://help.vivaldi.com/services/webmail/"
-                    "setting-up-vivaldi-mail-in-a-mail-client/)."
-                ),
-            ],
-        },
-    },
-    {
-        "slug": "outlook-mail",
-        "label": "Outlook Mail",
-        "name": "Outlook Mail",
-        "description": (
-            "Personal Outlook / Hotmail mail via Microsoft Graph (first-party "
-            "portunus-graph adapter). Paste your Entra Client ID/secret at Connect."
-        ),
-        "connection": "oauth",
-        "egress": "overseas",
-        "popular": True,
-        "categories": ["Productivity"],
-        "tags": ["outlook", "mail", "microsoft", "graph", "oauth"],
-        "sort_order": 25,
-        "spec": {
-            "url": MS_GRAPH_MAIL_URL,
-            "authorize_url": MS_GRAPH_AUTHORIZE_URL,
-            "token_url": MS_GRAPH_TOKEN_URL,
-            "token_endpoint_auth_method": "client_secret_post",
-            "scopes": [
-                "openid",
-                "profile",
-                "offline_access",
-                "User.Read",
-                "Mail.ReadWrite",
-                "Mail.Send",
-            ],
-            "setup_hints": [
-                (
-                    "Register an Entra app (personal Microsoft accounts / consumers), "
-                    "add delegated Mail.ReadWrite + Mail.Send + User.Read + offline_access, "
-                    "set the redirect URI shown at Connect, then paste **Client ID** and "
-                    "**client secret**. Docs: "
-                    "[Microsoft Graph mail](https://learn.microsoft.com/graph/api/resources/mail-api-overview)."
-                ),
-            ],
-        },
-    },
-    {
-        "slug": "thundermail",
-        "label": "Thundermail",
-        "name": "Thundermail",
-        "description": (
-            "Thundermail (Thunderbird Pro) via first-party JMAP. "
-            "Paste your Thundermail address and app password at Connect."
-        ),
-        "connection": "http",
-        "egress": "overseas",
-        "popular": True,
-        "categories": ["Productivity"],
-        "tags": ["thundermail", "mail", "jmap", "thunderbird"],
-        "sort_order": 26,
-        "spec": {
-            "url": THUNDERMAIL_JMAP_URL,
-            "auth_scheme": "basic",
-            "setup_hints": [
-                (
-                    "In the Thundermail dashboard create an **app password**, then paste "
-                    "your address and that password here (not your account login). "
-                    "JMAP at mail.thundermail.com:443. Docs: "
-                    "[third-party clients](https://support.tb.pro/hc/en-us/articles/"
-                    "45584951087635-Can-I-use-Thundermail-with-third-party-clients)."
-                ),
-            ],
-        },
-    },
-    {
-        "slug": "nutstore",
-        "label": "Nutstore",
-        "name": "Nutstore",
-        "description": "坚果云 files over WebDAV (app password).",
-        "connection": "webdav",
-        "popular": True,
-        "categories": ["Storage"],
-        "tags": ["webdav", "files", "storage"],
-        "sort_order": 30,
-        "spec": {
-            "root_url": "https://dav.jianguoyun.com/dav/",
-            "root_path": "/",
-            "package": WEBDAV_MCP_PACKAGE,
-            "args": WEBDAV_MCP_ARGS,
-        },
-    },
-    {
-        "slug": "koofr",
-        "label": "Koofr",
-        "name": "Koofr",
-        "description": "Koofr cloud storage over WebDAV (app password).",
-        "connection": "webdav",
-        "popular": False,
-        "categories": ["Storage"],
-        "tags": ["webdav", "files", "storage"],
-        "sort_order": 40,
-        "spec": {
-            "root_url": "https://app.koofr.net/dav/Koofr",
-            "root_path": "/",
-            "package": WEBDAV_MCP_PACKAGE,
-            "args": WEBDAV_MCP_ARGS,
-        },
-    },
-    {
-        "slug": "flomo",
-        "label": "flomo",
-        "name": "flomo",
-        "description": "flomo memos via remote MCP.",
-        "connection": "http",
-        "popular": False,
-        "categories": ["Productivity"],
-        "tags": ["notes", "memos", "http"],
-        "sort_order": 50,
-        "spec": {"url": "https://flomoapp.com/mcp"},
-    },
-    {
-        "slug": "dida365",
-        "label": "滴答清单",
-        "name": "滴答清单",
-        "description": "TickTick / 滴答清单 tasks via remote MCP.",
-        "connection": "http",
-        "popular": False,
-        "categories": ["Productivity"],
-        "tags": ["tasks", "todo", "http"],
-        "sort_order": 60,
-        "spec": {"url": "https://mcp.dida365.com"},
-    },
-    {
-        "slug": "weiyun",
-        "label": "微云",
-        "name": "微云",
-        "description": "Tencent Weiyun drive via remote MCP (WyHeader token).",
-        "connection": "http",
-        "popular": True,
-        "categories": ["Storage"],
-        "tags": ["weiyun", "tencent", "drive", "http"],
-        "sort_order": 55,
-        "spec": {
-            "url": "https://www.weiyun.com/api/v3/mcpserver",
-            "auth_header": "WyHeader",
-            "token_prefix": "mcp_token=",
-            "setup_hints": [
-                "Get a token at [weiyun.com/act/openclaw](https://www.weiyun.com/act/openclaw).",
-            ],
-        },
-    },
-    {
-        "slug": "raindrop",
-        "label": "Raindrop.io",
-        "name": "Raindrop.io",
-        "description": "Raindrop bookmarks via remote MCP (Bearer API token; Pro beta).",
-        "connection": "http",
-        "popular": True,
-        "categories": ["Productivity"],
-        "tags": ["raindrop", "bookmarks", "http"],
-        "sort_order": 52,
-        "spec": {
-            "url": "https://api.raindrop.io/rest/v2/ai/mcp",
-            "setup_hints": [
-                (
-                    "Paste a Raindrop API access token (Bearer). Docs: "
-                    "[developer.raindrop.io/mcp](https://developer.raindrop.io/mcp). "
-                    "MCP is Pro-beta."
-                ),
-            ],
-        },
-    },
-    {
-        "slug": "youdaonote",
-        "label": "有道云笔记",
-        "name": "有道云笔记",
-        "description": (
-            "Youdao Note via remote MCP (x-api-key). Same API Key as youdaonote CLI / Skills."
-        ),
-        "connection": "http",
-        "popular": True,
-        "categories": ["Productivity"],
-        "tags": ["youdaonote", "notes", "http", "netease"],
-        "sort_order": 53,
-        "spec": {
-            "url": "https://open.mail.163.com/api/ynote/mcp/sse",
-            "auth_header": "x-api-key",
-            "token_prefix": "",
-            "setup_hints": [
-                (
-                    "Paste the API Key from the "
-                    "[NetEase MCP console](https://mopen.163.com) "
-                    "(phone-bound Youdao Note account). Guides: "
-                    "[CLI](https://note.youdao.com/help-center/cli-guide.html), "
-                    "[Skills](https://note.youdao.com/help-center/skill-guide.html)."
-                ),
-            ],
-        },
-    },
-    {
-        "slug": "weknora",
-        "label": "WeKnora",
-        "name": "WeKnora",
-        "description": (
-            "Tencent WeKnora self-hosted knowledge MCP. Paste your /mcp/<endpoint_id> URL "
-            "and Bearer endpoint token (settings → 发布集成 → MCP Server)."
-        ),
-        "connection": "http",
-        "popular": True,
-        "categories": ["Productivity"],
-        "tags": ["weknora", "tencent", "knowledge", "rag", "http"],
-        "sort_order": 54,
-        "spec": {
-            "url_from_operator": True,
-            "setup_hints": [
-                (
-                    "In WeKnora: 设置 → 发布集成 → MCP Server. Copy the endpoint URL and "
-                    "Bearer token (mcp_…). Docs: "
-                    "[github.com/Tencent/WeKnora](https://github.com/Tencent/WeKnora)."
-                ),
-            ],
-        },
-    },
-    {
-        "slug": "xunlei",
-        "label": "迅雷",
-        "name": "迅雷",
-        "description": (
-            "Xunlei download MCP (SSE). Paste your personal link from pan.xunlei.com/mcp — "
-            "the path after /sse/ is the credential."
-        ),
-        "connection": "http",
-        "popular": True,
-        "categories": ["Storage"],
-        "tags": ["xunlei", "download", "sse", "http"],
-        "sort_order": 56,
-        "spec": {
-            "url_from_operator": True,
-            "url_is_credential": True,
-            "setup_hints": [
-                (
-                    "Open [pan.xunlei.com/mcp](https://pan.xunlei.com/mcp), create an app, "
-                    "copy the SSE URL (…/models/sse/<token>). In PC/NAS 迅雷: 设置 → 下载设置 → "
-                    "开启远程下载. The path after `/sse/` is your secret — do not share it."
-                ),
-            ],
-        },
-    },
-    {
-        "slug": "weread",
-        "label": "微信读书",
-        "name": "微信读书",
-        "description": "WeRead search, shelf, and notes via skill-bridge (API key).",
-        "connection": "skill_bridge",
-        "popular": True,
-        "categories": ["Reading"],
-        "tags": ["weread", "books", "http_rpc"],
-        "sort_order": 70,
-        "spec": {
-            "manifest": WEREAD_MANIFEST,
-            "secrets": [
-                {"name": "WEREAD_API_KEY", "label": "WeRead API key", "secret": True},
-            ],
-        },
-    },
-    {
-        "slug": "cubox",
-        "label": "Cubox",
-        "name": "Cubox",
-        "description": "Cubox library via skill-bridge (official cubox-cli; paste API Extension token).",
-        "connection": "skill_bridge",
-        "popular": True,
-        "categories": ["Reading"],
-        "tags": ["cubox", "bookmarks", "json_cli"],
-        "sort_order": 72,
-        "spec": {
-            "manifest": CUBOX_MANIFEST,
-            "secrets": [
-                {
-                    "name": "CUBOX_TOKEN",
-                    "label": "Cubox API token (or full API Extension URL)",
-                    "secret": True,
-                },
-            ],
-            "env_defaults": {
-                "CUBOX_SERVER": "cubox.pro",
-                "STATE_DIR": CUBOX_STATE_DIR,
-            },
-            "setup_hints": [
-                (
-                    "Enable API Extension, then paste the full save URL from "
-                    "[cubox.pro](https://cubox.pro/web/settings/extensions) or "
-                    "[cubox.cc](https://cubox.cc/web/settings/extensions) "
-                    "(full URL sets CUBOX_SERVER; bare token keeps cubox.pro). "
-                    "Runners need `/usr/local/bin/cubox-cli` (not npx). "
-                    "Docs: [help.cubox.pro/ai/agents](https://help.cubox.pro/ai/agents/)."
-                ),
-            ],
-        },
-    },
-    {
-        "slug": "ima",
-        "label": "IMA",
-        "name": "IMA",
-        "description": (
-            "Tencent IMA notes and knowledge base via OpenAPI "
-            "(Client ID + API Key from ima.qq.com/agent-interface)."
-        ),
-        "connection": "skill_bridge",
-        "popular": True,
-        "categories": ["Productivity"],
-        "tags": ["ima", "notes", "knowledge", "http_rpc"],
-        "sort_order": 74,
-        "spec": {
-            "manifest": IMA_MANIFEST,
-            "secrets": [
-                {
-                    "name": "IMA_OPENAPI_CLIENTID",
-                    "label": "IMA Client ID",
-                    "secret": True,
-                },
-                {
-                    "name": "IMA_OPENAPI_APIKEY",
-                    "label": "IMA API Key",
-                    "secret": True,
-                },
-            ],
-            "setup_hints": [
-                (
-                    "Create Client ID + API Key at "
-                    "[ima.qq.com/agent-interface](https://ima.qq.com/agent-interface)."
-                ),
-            ],
-        },
-    },
-    {
-        "slug": "guangyapan",
-        "label": "光鸭云盘",
-        "name": "光鸭云盘",
-        "description": "Guangyapan Drive via skill-bridge (device_qr login; agents get drive tools only).",
-        "connection": "skill_bridge",
-        "popular": True,
-        "categories": ["Storage"],
-        "tags": ["guangyapan", "drive", "json_cli"],
-        "sort_order": 75,
-        "spec": {
-            "manifest": GUANGYAPAN_MANIFEST,
-            "secrets": [],
-            "env_defaults": {
-                "SKILL_ROOT": GUANGYAPAN_SKILL_ROOT,
-                "STATE_DIR": GUANGYAPAN_STATE_DIR,
-            },
-        },
-    },
-    {
-        "slug": "baidu-drive",
-        "label": "百度网盘",
-        "name": "百度网盘",
-        "description": (
-            "Baidu Netdisk via official remote MCP (SSE). Paste a Baidu access token; "
-            "file tools run under your account."
-        ),
-        "connection": "http",
-        "egress": "domestic",
-        "popular": True,
-        "categories": ["Storage"],
-        "tags": ["baidu", "netdisk", "drive", "http", "sse"],
-        "sort_order": 79,
-        "spec": {
-            "url": "https://mcp-pan.baidu.com/sse",
-            "auth_header": "Authorization",
-            "token_prefix": "Bearer ",
-            "get_token_url": (
-                "https://openapi.baidu.com/oauth/2.0/authorize?response_type=token"
-                "&client_id=QHOuRXiepJBMjtk0esLhrPoNlQyYd0mF&redirect_uri=oob"
-                "&scope=basic,netdisk&qrcode=1"
-            ),
-            "setup_hints": [
-                (
-                    "Tokens last 30 days and cannot be refreshed; re-authorize when Baidu "
-                    "returns auth errors. [MCP guide](https://pan.baidu.com/union/doc/mcp-server)"
-                ),
-            ],
-        },
-    },
-    {
-        "slug": "qqmusic",
-        "label": "QQ 音乐",
-        "name": "QQ 音乐",
-        "description": (
-            "QQ Music search, charts, playlists, and listening reports via "
-            "skill-bridge (API key from y.qq.com)."
-        ),
-        "connection": "skill_bridge",
-        "popular": True,
-        "categories": ["Music"],
-        "tags": ["qqmusic", "music", "http_rpc"],
-        "sort_order": 76,
-        "spec": {
-            "manifest": QQMUSIC_MANIFEST,
-            "secrets": [
-                {
-                    "name": "QQMUSIC_API_KEY",
-                    "label": "QQ Music API key (qmk-…)",
-                    "secret": True,
-                },
-            ],
-            "setup_hints": [
-                (
-                    "Create an API key at "
-                    "[y.qq.com/n/ryqq_v2/qqmusic_skills]"
-                    "(https://y.qq.com/n/ryqq_v2/qqmusic_skills). "
-                    "Docs: "
-                    "[github.com/tencentmusic/qqmusic-skills]"
-                    "(https://github.com/tencentmusic/qqmusic-skills)."
-                ),
-            ],
-        },
-    },
-    {
-        "slug": "flyai",
-        "label": "飞猪 FlyAI",
-        "name": "飞猪 FlyAI",
-        "description": (
-            "Fliggy travel search (flights, hotels, trains, POIs, Marriott) via skill-bridge "
-            "wrapping @fly-ai/flyai-cli."
-        ),
-        "connection": "skill_bridge",
-        "popular": True,
-        "categories": ["Travel"],
-        "tags": ["flyai", "fliggy", "travel", "json_cli"],
-        "sort_order": 77,
-        "spec": {
-            "manifest": FLYAI_MANIFEST,
-            "secrets": [
-                {
-                    "name": "FLYAI_API_KEY",
-                    "label": "FlyAI API token",
-                    "secret": True,
-                },
-            ],
-            "setup_hints": [
-                (
-                    "Paste your FlyAI API token at Connect. Skill: "
-                    "[alibaba-flyai/flyai-skill]"
-                    "(https://github.com/alibaba-flyai/flyai-skill)."
-                ),
-            ],
-        },
-    },
-    {
-        "slug": "box",
-        "label": "Box",
-        "name": "Box",
-        "description": (
-            "Box files via rclone (paste your `rclone config show box` output at "
-            "Connect; authorize first with `rclone authorize \"box\"`)."
-        ),
-        "connection": "stdio",
-        "popular": True,
-        "categories": ["Storage"],
-        "tags": ["box", "files", "storage", "rclone"],
-        "sort_order": 26,
-        "spec": {
-            "command": RCLONE_SHIM,
-            "args": [],
-            "env": [
-                {
-                    "name": "RCLONE_REMOTE_CONFIG",
-                    "label": (
-                        "rclone remote config — run `rclone config show box` "
-                        "(authorize first with `rclone authorize \"box\"`)"
-                    ),
-                    "secret": True,
-                    "multiline": True,
-                },
-            ],
-        },
-    },
-    {
-        "slug": "gdrive",
-        "label": "Google Drive",
-        "name": "Google Drive",
-        "description": (
-            "Google Drive via the official remote MCP (drivemcp.googleapis.com). "
-            "Paste OAuth Client ID/secret at Connect (no DCR)."
-        ),
-        "connection": "oauth",
-        "popular": True,
-        "categories": ["Storage"],
-        "tags": ["gdrive", "google", "drive", "mcp", "oauth"],
-        "sort_order": 34,
-        "spec": {
-            "url": "https://drivemcp.googleapis.com/mcp/v1",
-            # access_type=offline + prompt=consent so Google returns a refresh token.
-            "authorize_url": (
-                "https://accounts.google.com/o/oauth2/v2/auth"
-                "?access_type=offline&prompt=consent"
-            ),
-            "token_url": "https://oauth2.googleapis.com/token",
-            "token_endpoint_auth_method": "client_secret_post",
-            "resource": "https://drivemcp.googleapis.com/mcp/v1",
-            "scopes": [
-                "https://www.googleapis.com/auth/drive.readonly",
-                "https://www.googleapis.com/auth/drive.file",
-            ],
-            "setup_hints": [
-                (
-                    "Enable Drive API + Drive MCP API, create a Web OAuth client, "
-                    "check **Use this client for an AI-powered agent**, and set the "
-                    "redirect URI shown at Connect. Docs: "
-                    "[Drive MCP setup]"
-                    "(https://developers.google.com/workspace/drive/api/guides/"
-                    "configure-mcp-server)."
-                ),
-            ],
-        },
-    },
-    {
-        "slug": "onedrive",
-        "label": "OneDrive",
-        "name": "OneDrive",
-        "description": (
-            "OneDrive files via Microsoft Graph (first-party portunus-graph adapter). "
-            "Paste your Entra Client ID/secret at Connect; no rclone paste."
-        ),
-        "connection": "oauth",
-        "egress": "overseas",
-        "popular": True,
-        "categories": ["Storage"],
-        "tags": ["onedrive", "microsoft", "files", "graph", "oauth"],
-        "sort_order": 36,
-        "spec": {
-            "url": MS_GRAPH_ONEDRIVE_URL,
-            "authorize_url": MS_GRAPH_AUTHORIZE_URL,
-            "token_url": MS_GRAPH_TOKEN_URL,
-            "token_endpoint_auth_method": "client_secret_post",
-            "scopes": [
-                "openid",
-                "profile",
-                "offline_access",
-                "User.Read",
-                "Files.ReadWrite",
-            ],
-            "setup_hints": [
-                (
-                    "Register an Entra app (personal Microsoft accounts / consumers), "
-                    "add delegated Files.ReadWrite + User.Read + offline_access, "
-                    "set the redirect URI shown at Connect, then paste **Client ID** and "
-                    "**client secret**. Docs: "
-                    "[OneDrive Graph](https://learn.microsoft.com/graph/api/resources/onedrive)."
-                ),
-            ],
-        },
-    },
-    {
-        "slug": "yandex",
-        "label": "Yandex Disk",
-        "name": "Yandex Disk",
-        "description": (
-            "Yandex Disk via official Yandex 360 MCP. Paste the OAuth token from Yandex’s "
-            "Disk MCP page (third-party OAuth apps get 403 on tools/list)."
-        ),
-        "connection": "oauth",
-        "egress": "overseas",
-        "popular": True,
-        "categories": ["Storage"],
-        "tags": ["yandex", "disk", "files", "mcp", "oauth"],
-        "sort_order": 37,
-        "spec": {
-            "url": YANDEX_DISK_MCP_URL,
-            "authorize_url": YANDEX_OAUTH_AUTHORIZE_URL,
-            "token_url": YANDEX_OAUTH_TOKEN_URL,
-            "token_endpoint_auth_method": "client_secret_post",
-            "authorization_scheme": "OAuth",
-            "allow_bearer_token": True,
-            # Match Yandex’s first-party Disk MCP client scopes.
-            "scopes": [
-                "cloud_api:disk.read",
-                "cloud_api:disk.write",
-            ],
-            "setup_hints": [
-                (
-                    "On the [Yandex Disk MCP](https://yandex.ru/dev/yandex-360/mcp/ru/disk) "
-                    "docs page, use **Get OAuth token**, then paste it at Connect "
-                    "(stored as ``Authorization: OAuth …``). Self-registered OAuth apps "
-                    "currently get MCP ``tools/list`` 403. Needs Yandex 360."
-                ),
-            ],
-        },
-    },
-    {
-        "slug": "yandex-mail",
-        "label": "Yandex Mail",
-        "name": "Yandex Mail",
-        "description": (
-            "Yandex Mail via official Yandex 360 MCP (read/search/drafts/labels; no send). "
-            "Paste the OAuth token from Yandex’s Mail MCP page."
-        ),
-        "connection": "oauth",
-        "egress": "overseas",
-        "popular": True,
-        "categories": ["Productivity"],
-        "tags": ["yandex", "mail", "mcp", "oauth"],
-        "sort_order": 27,
-        "spec": {
-            "url": YANDEX_MAIL_MCP_URL,
-            "authorize_url": YANDEX_OAUTH_AUTHORIZE_URL,
-            "token_url": YANDEX_OAUTH_TOKEN_URL,
-            "token_endpoint_auth_method": "client_secret_post",
-            "authorization_scheme": "OAuth",
-            "allow_bearer_token": True,
-            "scopes": [
-                "mail:messages.read",
-                "mail:messages.write",
-                "mail:folders.read",
-                "mail:folders.write",
-                "mail:labels.read",
-                "mail:labels.write",
-            ],
-            "setup_hints": [
-                (
-                    "On the [Yandex Mail MCP](https://yandex.ru/dev/yandex-360/mcp/ru/mail) "
-                    "docs page, use **Get OAuth token**, then paste it at Connect. "
-                    "Self-registered OAuth apps currently get MCP ``tools/list`` 403. No send."
-                ),
-            ],
-        },
-    },
-    {
-        "slug": "drime",
-        "label": "Drime",
-        "name": "Drime",
-        "description": (
-            "Drime Cloud files via rclone (create an API token in Drime Settings → "
-            "Developers, configure a `drime` remote, then paste `rclone config show drime` "
-            "at Connect). Requires rclone ≥ 1.73."
-        ),
-        "connection": "stdio",
-        "popular": True,
-        "categories": ["Storage"],
-        "tags": ["drime", "files", "storage", "rclone"],
-        "sort_order": 38,
-        "spec": {
-            "command": RCLONE_SHIM,
-            "args": [],
-            "env": [
-                {
-                    "name": "RCLONE_REMOTE_CONFIG",
-                    "label": (
-                        "rclone remote config — run `rclone config show drime` "
-                        "(type=drime + access_token from Drime Settings → Developers)"
-                    ),
-                    "secret": True,
-                    "multiline": True,
-                },
-            ],
-        },
-    },
-    {
-        "slug": "mega",
-        "label": "MEGA",
-        "name": "MEGA",
-        "description": (
-            "MEGA cloud storage via rclone (paste `rclone config show mega` — prefer "
-            "session_id+master_key; user/pass also works)."
-        ),
-        "connection": "stdio",
-        "popular": True,
-        "categories": ["Storage"],
-        "tags": ["mega", "files", "storage", "rclone"],
-        "sort_order": 39,
-        "spec": {
-            "command": RCLONE_SHIM,
-            "args": [],
-            "env": [
-                {
-                    "name": "RCLONE_REMOTE_CONFIG",
-                    "label": (
-                        "rclone remote config — `rclone config show mega` "
-                        "(prefer session_id+master_key; user/pass ok)"
-                    ),
-                    "secret": True,
-                    "multiline": True,
-                },
-            ],
-            "setup_hints": [
-                (
-                    "Paste the full output of rclone config show mega (obscured pass is fine). "
-                    "Docs: [rclone.org/mega](https://rclone.org/mega/)."
-                ),
-            ],
-        },
-    },
-    {
-        "slug": "pikpak",
-        "label": "PikPak",
-        "name": "PikPak",
-        "description": "PikPak cloud drive via the official remote MCP (OAuth 2.1 + PKCE).",
-        "connection": "oauth",
-        "popular": True,
-        "categories": ["Storage"],
-        "tags": ["pikpak", "drive", "mcp", "oauth"],
-        "sort_order": 78,
-        "spec": {
-            "url": "https://pikpak.ai/mcp",
-            "authorize_url": "https://mypikpak.com/drive/auth-center",
-            "token_url": "https://user.mypikpak.com/v1/auth/token",
-            # Exact RFC 9207 iss validation (the AS advertises its issuer identifier).
-            "issuer": "https://user.mypikpak.com",
-            "resource": "https://pikpak.ai/mcp",
-            "scopes": [
-                "files:read", "files:write", "files:manage", "files:purge",
-                "cloud_download", "share", "account",
-            ],
-            # Public client; DCR is available when no client_id is configured.
-            "registration_endpoint": "https://user.mypikpak.com/v1/clients-registrations/openid-connect",
-            "token_endpoint_auth_method": "none",
-        },
-    },
-]
+# DEFAULT_APPS is generated from catalog/apps/*.toml (see refresh_default_apps_from_toml).
+# Populated at import via packaged TOML; main.py refreshes after PORTUNUS_APPS_DIR load.
+DEFAULT_APPS: list[dict[str, Any]] = []
 
-for _app in DEFAULT_APPS:
-    _app.setdefault("egress", _default_egress_for_slug(str(_app.get("slug", ""))))
 
 
 def _normalize_labels(raw: Any, *, field: str, limit: int = 16) -> list[str]:
@@ -1950,9 +678,13 @@ class CatalogStore:
     async def ensure_defaults(self) -> int:
         """Insert DEFAULT_APPS when empty; backfill categories/tags on known seed slugs."""
         inserted = 0
+        # Mode B lists recipes from TOML; skip empty-DB full seed when TOML is loaded.
+        from .toml_catalog import catalog_mode, get_loaded
+
+        skip_full_seed = get_loaded() is not None and catalog_mode() == "B"
         async with self._sf() as s:
             existing = (await s.execute(select(CatalogApp.id).limit(1))).first()
-            if not existing:
+            if not existing and not skip_full_seed:
                 for i, raw in enumerate(DEFAULT_APPS):
                     spec = validate_spec(raw["connection"], raw["spec"])
                     s.add(
@@ -2089,186 +821,40 @@ class CatalogStore:
                 await s.commit()
                 log.info("stdio seed migration: refreshed %d catalog row(s)", migrated)
 
-        # gdrive: rclone stdio → official Drive MCP oauth (drivemcp.googleapis.com).
-        async with self._sf() as s:
-            seed = next((a for a in DEFAULT_APPS if a["slug"] == "gdrive"), None)
-            row = (
-                await s.execute(select(CatalogApp).where(CatalogApp.slug == "gdrive"))
-            ).scalar_one_or_none()
-            if (
-                seed is not None
-                and row is not None
-                and seed.get("connection") == "oauth"
-                and isinstance(row.spec, dict)
-                and row.spec.get("command") == RCLONE_SHIM
-            ):
-                row.connection = "oauth"
-                row.description = seed["description"]
-                row.tags = _normalize_labels(seed.get("tags"), field="tags")
-                row.spec = validate_spec("oauth", seed["spec"])
-                linked = (
-                    await s.execute(select(Server).where(Server.slug == "gdrive"))
-                ).scalars().all()
-                for srv in linked:
-                    # Only rewrite the rclone stdio shape; leave custom / already-remote
-                    # gdrive servers alone.
-                    if srv.kind != "stdio" or srv.command != RCLONE_SHIM:
-                        continue
-                    # Drop rclone paste + any prior auth; operator re-Connects with
-                    # Google OAuth Client ID/secret.
-                    stale_env = (
-                        await s.execute(
-                            select(VaultEntry).where(
-                                VaultEntry.server_id == srv.id,
-                                VaultEntry.name.in_(
-                                    sorted(
-                                        {
-                                            "RCLONE_REMOTE_CONFIG",
-                                            "Authorization",
-                                            "portunus.oauth_client_secret",
-                                            "portunus.oauth_refresh_token",
-                                        }
-                                    )
-                                ),
-                            )
-                        )
-                    ).scalars().all()
-                    for entry in stale_env:
-                        await s.delete(entry)
-                    await s.execute(delete(Tool).where(Tool.server_id == srv.id))
-                    srv.kind = "remote"
-                    srv.command = None
-                    srv.args = []
-                    srv.url = seed["spec"]["url"]
-                    srv.oauth = {
-                        k: v for k, v in row.spec.items() if k not in {"url", "setup_hints"}
-                    }
-                    srv.has_oauth_refresh = False
-                    srv.token_expires_at = None
-                    srv.enabled = False
-                    srv.vault_version = int(srv.vault_version or 0) + 1
-                await s.commit()
-                log.info("gdrive migration: switched catalog row to Drive MCP oauth")
+        # rclone/stdio → remote oauth (shared helper; slug-specific stale predicates).
+        from .catalog_migrate import RCLONE_OAUTH_PURGE, migrate_catalog_to_seed_oauth
 
-        # onedrive: rclone stdio → first-party Graph oauth (portunus-graph://onedrive).
-        async with self._sf() as s:
-            seed = next((a for a in DEFAULT_APPS if a["slug"] == "onedrive"), None)
-            row = (
-                await s.execute(select(CatalogApp).where(CatalogApp.slug == "onedrive"))
-            ).scalar_one_or_none()
-            if (
-                seed is not None
-                and row is not None
-                and seed.get("connection") == "oauth"
-                and isinstance(row.spec, dict)
-                and (
-                    row.connection == "stdio"
-                    or row.spec.get("command") == RCLONE_SHIM
-                )
-            ):
-                row.connection = "oauth"
-                row.description = seed["description"]
-                row.tags = _normalize_labels(seed.get("tags"), field="tags")
-                row.spec = validate_spec("oauth", seed["spec"])
-                linked = (
-                    await s.execute(select(Server).where(Server.slug == "onedrive"))
-                ).scalars().all()
-                for srv in linked:
-                    if srv.kind != "stdio" or srv.command != RCLONE_SHIM:
-                        continue
-                    stale_env = (
-                        await s.execute(
-                            select(VaultEntry).where(
-                                VaultEntry.server_id == srv.id,
-                                VaultEntry.name.in_(
-                                    sorted(
-                                        {
-                                            "RCLONE_REMOTE_CONFIG",
-                                            "Authorization",
-                                            "portunus.oauth_client_secret",
-                                            "portunus.oauth_refresh_token",
-                                        }
-                                    )
-                                ),
-                            )
-                        )
-                    ).scalars().all()
-                    for entry in stale_env:
-                        await s.delete(entry)
-                    await s.execute(delete(Tool).where(Tool.server_id == srv.id))
-                    srv.kind = "remote"
-                    srv.command = None
-                    srv.args = []
-                    srv.url = seed["spec"]["url"]
-                    srv.oauth = {
-                        k: v for k, v in row.spec.items() if k not in {"url", "setup_hints"}
-                    }
-                    srv.has_oauth_refresh = False
-                    srv.token_expires_at = None
-                    srv.enabled = False
-                    srv.vault_version = int(srv.vault_version or 0) + 1
-                await s.commit()
-                log.info("onedrive migration: switched catalog row to Graph oauth")
+        def _rclone_stale_row(row: CatalogApp) -> bool:
+            return isinstance(row.spec, dict) and (
+                row.connection == "stdio" or row.spec.get("command") == RCLONE_SHIM
+            )
 
-        # yandex: rclone stdio → official Disk MCP oauth (mcp.360.yandex.net).
-        async with self._sf() as s:
-            seed = next((a for a in DEFAULT_APPS if a["slug"] == "yandex"), None)
-            row = (
-                await s.execute(select(CatalogApp).where(CatalogApp.slug == "yandex"))
-            ).scalar_one_or_none()
-            if (
-                seed is not None
-                and row is not None
-                and seed.get("connection") == "oauth"
-                and isinstance(row.spec, dict)
-                and (
-                    row.connection == "stdio"
-                    or row.spec.get("command") == RCLONE_SHIM
+        def _rclone_stale_server(srv: Server) -> bool:
+            return srv.kind == "stdio" and srv.command == RCLONE_SHIM
+
+        for _slug, _log in (
+            ("gdrive", "gdrive migration: switched catalog row to Drive MCP oauth"),
+            ("onedrive", "onedrive migration: switched catalog row to Graph oauth"),
+            ("yandex", "yandex migration: switched catalog row to Disk MCP oauth"),
+        ):
+            async with self._sf() as s:
+                seed = next((a for a in DEFAULT_APPS if a["slug"] == _slug), None)
+                # gdrive historically keyed only on rclone command (not connection).
+                stale_row = (
+                    (lambda row: isinstance(row.spec, dict) and row.spec.get("command") == RCLONE_SHIM)
+                    if _slug == "gdrive"
+                    else _rclone_stale_row
                 )
-            ):
-                row.connection = "oauth"
-                row.description = seed["description"]
-                row.tags = _normalize_labels(seed.get("tags"), field="tags")
-                row.spec = validate_spec("oauth", seed["spec"])
-                linked = (
-                    await s.execute(select(Server).where(Server.slug == "yandex"))
-                ).scalars().all()
-                for srv in linked:
-                    if srv.kind != "stdio" or srv.command != RCLONE_SHIM:
-                        continue
-                    stale_env = (
-                        await s.execute(
-                            select(VaultEntry).where(
-                                VaultEntry.server_id == srv.id,
-                                VaultEntry.name.in_(
-                                    sorted(
-                                        {
-                                            "RCLONE_REMOTE_CONFIG",
-                                            "Authorization",
-                                            "portunus.oauth_client_secret",
-                                            "portunus.oauth_refresh_token",
-                                        }
-                                    )
-                                ),
-                            )
-                        )
-                    ).scalars().all()
-                    for entry in stale_env:
-                        await s.delete(entry)
-                    await s.execute(delete(Tool).where(Tool.server_id == srv.id))
-                    srv.kind = "remote"
-                    srv.command = None
-                    srv.args = []
-                    srv.url = seed["spec"]["url"]
-                    srv.oauth = {
-                        k: v for k, v in row.spec.items() if k not in {"url", "setup_hints"}
-                    }
-                    srv.has_oauth_refresh = False
-                    srv.token_expires_at = None
-                    srv.enabled = False
-                    srv.vault_version = int(srv.vault_version or 0) + 1
-                await s.commit()
-                log.info("yandex migration: switched catalog row to Disk MCP oauth")
+                if await migrate_catalog_to_seed_oauth(
+                    s,
+                    slug=_slug,
+                    seed=seed,
+                    stale_row=stale_row,
+                    stale_server=_rclone_stale_server,
+                    purge_vault=RCLONE_OAUTH_PURGE,
+                ):
+                    await s.commit()
+                    log.info(_log)
 
         # qqmail (official api.mail.qq.com MCP): delisted — Workbuddy-oriented OAuth/DCR
         # paste is too brittle for Portunus. Prefer qqmail-imap (Himalaya).
@@ -2633,63 +1219,30 @@ class CatalogStore:
         # infisical: upgrade retired npx @infisical/mcp stdio catalog + servers to remote MCP + CIMD.
         async with self._sf() as s:
             seed = next((a for a in DEFAULT_APPS if a["slug"] == "infisical"), None)
-            row = (
-                await s.execute(select(CatalogApp).where(CatalogApp.slug == "infisical"))
-            ).scalar_one_or_none()
-            if (
-                seed is not None
-                and row is not None
-                and seed.get("connection") == "oauth"
-                and isinstance(seed.get("spec"), dict)
-                and row.connection == "stdio"
-                and isinstance(row.spec, dict)
-                and "@infisical/mcp" in str(row.spec.get("args") or "")
-            ):
-                want_spec = validate_spec("oauth", seed["spec"])
-                row.connection = "oauth"
-                row.description = seed["description"]
-                row.tags = _normalize_labels(seed.get("tags"), field="tags")
-                row.spec = want_spec
-                linked = (
-                    await s.execute(select(Server).where(Server.slug == "infisical"))
-                ).scalars().all()
-                for srv in linked:
-                    if srv.kind != "stdio" or "@infisical/mcp" not in str(srv.args or ""):
-                        continue
-                    stale_env = (
-                        await s.execute(
-                            select(VaultEntry).where(
-                                VaultEntry.server_id == srv.id,
-                                VaultEntry.name.in_(
-                                    sorted(
-                                        {
-                                            "INFISICAL_HOST_URL",
-                                            "INFISICAL_AUTH_METHOD",
-                                            "INFISICAL_UNIVERSAL_AUTH_CLIENT_ID",
-                                            "INFISICAL_UNIVERSAL_AUTH_CLIENT_SECRET",
-                                            "Authorization",
-                                            "portunus.oauth_client_secret",
-                                            "portunus.oauth_refresh_token",
-                                        }
-                                    )
-                                ),
-                            )
-                        )
-                    ).scalars().all()
-                    for entry in stale_env:
-                        await s.delete(entry)
-                    await s.execute(delete(Tool).where(Tool.server_id == srv.id))
-                    srv.kind = "remote"
-                    srv.command = None
-                    srv.args = []
-                    srv.url = want_spec["url"]
-                    srv.oauth = {
-                        k: v for k, v in want_spec.items() if k not in {"url", "setup_hints"}
+            if await migrate_catalog_to_seed_oauth(
+                s,
+                slug="infisical",
+                seed=seed,
+                stale_row=lambda row: (
+                    row.connection == "stdio"
+                    and isinstance(row.spec, dict)
+                    and "@infisical/mcp" in str(row.spec.get("args") or "")
+                ),
+                stale_server=lambda srv: (
+                    srv.kind == "stdio" and "@infisical/mcp" in str(srv.args or "")
+                ),
+                purge_vault=frozenset(
+                    {
+                        "INFISICAL_HOST_URL",
+                        "INFISICAL_AUTH_METHOD",
+                        "INFISICAL_UNIVERSAL_AUTH_CLIENT_ID",
+                        "INFISICAL_UNIVERSAL_AUTH_CLIENT_SECRET",
+                        "Authorization",
+                        "portunus.oauth_client_secret",
+                        "portunus.oauth_refresh_token",
                     }
-                    srv.has_oauth_refresh = False
-                    srv.token_expires_at = None
-                    srv.enabled = False
-                    srv.vault_version = int(srv.vault_version or 0) + 1
+                ),
+            ):
                 await s.commit()
                 log.info("migrated infisical from stdio npx to remote oauth MCP")
 
@@ -2854,6 +1407,7 @@ class CatalogStore:
         # and refresh skill_bridge manifests when the packaged seed grows (tool list).
         # Also insert missing rclone-shim stdio seeds (drime/mega/…) and http/oauth
         # seeds (raindrop/yandex-mail/…) — same gap as skill_bridge: empty-DB seed only runs once.
+        # Mode B: listing comes from TOML; do not insert identity rows for missing seeds.
         added = 0
         refreshed = 0
         async with self._sf() as s:
@@ -2875,6 +1429,11 @@ class CatalogStore:
                     await s.execute(select(CatalogApp).where(CatalogApp.slug == raw["slug"]))
                 ).scalar_one_or_none()
                 if row is None:
+                    # Mode B skips recipe-identity inserts for listing, but skill_bridge
+                    # still needs a CatalogApp row: registry injects PORTUNUS_MANIFEST /
+                    # env_defaults / skill_auth from the DB (not from loaded TOML yet).
+                    if skip_full_seed and connection != "skill_bridge":
+                        continue
                     s.add(
                         CatalogApp(
                             id=uuid.uuid4(),
@@ -2987,8 +1546,13 @@ class CatalogStore:
                 )
             ).scalars().all()
             by_slug = {r.slug: r for r in rows}
+            # Matches operator_api._toml_catalog_mutations_gone: TOML loaded ⇒ file-backed.
+            readonly = loaded is not None
             if loaded is None:
-                return [{**catalog_view(r), "catalog_mode": mode} for r in rows]
+                return [
+                    {**catalog_view(r), "catalog_mode": mode, "catalog_readonly": False}
+                    for r in rows
+                ]
             out: list[dict[str, Any]] = []
             seen: set[str] = set()
             for recipe in sorted(
@@ -3004,7 +1568,8 @@ class CatalogStore:
                     app_id = recipe.slug
                 else:
                     app_id = str(db.id) if db is not None else None
-                view = recipe_public_view(recipe, catalog_mode=mode, id=app_id)
+                view = recipe_public_view(recipe, mode=mode, id=app_id)
+                view["catalog_readonly"] = readonly
                 # SPA Connect still needs skill_bridge manifest body when present in DB seed shape
                 if db is not None and recipe.connection == "skill_bridge":
                     merged_spec = dict(view["spec"])
@@ -3023,7 +1588,13 @@ class CatalogStore:
             if mode == "A":
                 for r in rows:
                     if r.slug not in seen:
-                        out.append({**catalog_view(r), "catalog_mode": mode})
+                        out.append(
+                            {
+                                **catalog_view(r),
+                                "catalog_mode": mode,
+                                "catalog_readonly": readonly,
+                            }
+                        )
                 out.sort(key=lambda v: (v.get("sort_order", 0), v["slug"]))
             return out
 
@@ -3125,3 +1696,32 @@ class CatalogStore:
                 raise RegistryError(404, "not_found", "catalog app not found")
             await s.delete(row)
             await s.commit()
+
+def set_default_apps(apps: list[dict[str, Any]]) -> None:
+    """Replace DEFAULT_APPS (generated from TOML). Applies egress defaults in place."""
+    # Mutate in place so `from … import DEFAULT_APPS` holders stay current.
+    DEFAULT_APPS[:] = list(apps)
+    for _app in DEFAULT_APPS:
+        _app.setdefault("egress", _default_egress_for_slug(str(_app.get("slug", ""))))
+
+
+def refresh_default_apps_from_toml(apps_dir: Path | None = None) -> int:
+    """Load enabled TOML recipes into DEFAULT_APPS. Returns seed count."""
+    from .toml_catalog import load_apps_dir, packaged_apps_dir, recipes_to_default_apps
+
+    path = Path(apps_dir) if apps_dir is not None else packaged_apps_dir()
+    if not path.is_dir():
+        log.warning("catalog apps dir missing (%s); DEFAULT_APPS is empty", path)
+        set_default_apps([])
+        return 0
+    loaded = load_apps_dir(path)
+    apps = recipes_to_default_apps(loaded)
+    set_default_apps(apps)
+    return len(apps)
+
+
+# Import-time bootstrap so tests and ensure_defaults see seeds without main.py.
+try:
+    refresh_default_apps_from_toml()
+except Exception:  # noqa: BLE001 — catalog I/O must not break import
+    log.exception("toml catalog bootstrap at import failed; DEFAULT_APPS left empty")

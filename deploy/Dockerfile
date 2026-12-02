@@ -49,6 +49,8 @@ COPY packages/portunus_skill_bridge packages/portunus_skill_bridge
 COPY packages/portunus_worker packages/portunus_worker
 COPY runner runner
 COPY gateway gateway
+# Mode B recipe SoT — packaged DEFAULT_APPS is generated from these TOML files at import.
+COPY catalog catalog
 COPY deploy/fleet-skills.sh deploy/fleet-skills.sh
 COPY deploy/fleet-providers-update.sh deploy/fleet-providers-update.sh
 COPY deploy/lib deploy/lib
