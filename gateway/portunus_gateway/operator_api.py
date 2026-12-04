@@ -1558,6 +1558,7 @@ async def list_audit(
 
 
 _STATS_ROW_LIMIT = 50_000
+_FAILING_TOOLS_LIMIT = 25
 
 
 def _percentile(sorted_vals: list[int], pct: float) -> int | None:
@@ -1567,17 +1568,23 @@ def _percentile(sorted_vals: list[int], pct: float) -> int | None:
     return sorted_vals[idx]
 
 
+def _top_error_outcome(counts: dict[str, int]) -> str | None:
+    if not counts:
+        return None
+    return max(counts.items(), key=lambda kv: (kv[1], kv[0]))[0]
+
+
 @router.get("/tool-calls/stats")
 async def tool_call_stats(
     request: Request,
     actor: str = Depends(require_operator),
     window_hours: int = 24,
 ) -> dict[str, Any]:
-    """Per-server call volume, error rate, and p50/p95 latency over ``window_hours``.
+    """Per-server and top failing-tool call volume / error rate over ``window_hours``.
 
     Aggregates up to ``_STATS_ROW_LIMIT`` newest rows in the window so exact percentiles
     stay portable across SQLite and Postgres; ``truncated`` and ``row_limit`` signal when
-    the cap was hit.
+    the cap was hit. ``tools`` lists pairs with at least one error (capped).
     """
     from .db.models import ToolCall
     from .db.session import async_session
@@ -1586,7 +1593,7 @@ async def tool_call_stats(
     cutoff = datetime.now(timezone.utc) - timedelta(hours=hours)
     async with async_session() as s:
         stmt = (
-            select(ToolCall.server_slug, ToolCall.outcome, ToolCall.gateway_ms)
+            select(ToolCall.server_slug, ToolCall.tool, ToolCall.outcome, ToolCall.gateway_ms)
             .where(ToolCall.created_at >= cutoff)
             .order_by(ToolCall.created_at.desc(), ToolCall.id.desc())
             .limit(_STATS_ROW_LIMIT + 1)
@@ -1597,9 +1604,10 @@ async def tool_call_stats(
     rows = rows[:_STATS_ROW_LIMIT]
 
     buckets: dict[str, dict[str, Any]] = {}
+    tool_buckets: dict[tuple[str, str], dict[str, Any]] = {}
     total_all = 0
     errors_all = 0
-    for slug, outcome, gateway_ms in rows:
+    for slug, tool, outcome, gateway_ms in rows:
         total_all += 1
         is_ok = outcome == "ok"
         if not is_ok:
@@ -1613,6 +1621,18 @@ async def tool_call_stats(
             b["ok"] += 1
         if gateway_ms is not None:
             b["latencies"].append(int(gateway_ms))
+
+        key = (slug, tool)
+        tb = tool_buckets.get(key)
+        if tb is None:
+            tb = {"total": 0, "ok": 0, "error_outcomes": {}}
+            tool_buckets[key] = tb
+        tb["total"] += 1
+        if is_ok:
+            tb["ok"] += 1
+        else:
+            eo: dict[str, int] = tb["error_outcomes"]
+            eo[outcome] = eo.get(outcome, 0) + 1
 
     servers = []
     for slug, b in buckets.items():
@@ -1632,6 +1652,31 @@ async def tool_call_stats(
             }
         )
     servers.sort(key=lambda r: (-r["errors"], -r["total"], r["server_slug"]))
+
+    tools = []
+    for (slug, tool_name), tb in tool_buckets.items():
+        total = tb["total"]
+        ok = tb["ok"]
+        errors = total - ok
+        if errors <= 0:
+            continue
+        tools.append(
+            {
+                "server_slug": slug,
+                "tool": tool_name,
+                "total": total,
+                "ok": ok,
+                "errors": errors,
+                "error_rate": round(errors / total, 4) if total else 0.0,
+                "top_outcome": _top_error_outcome(tb["error_outcomes"]),
+            }
+        )
+    tools.sort(
+        key=lambda r: (-r["errors"], -r["total"], r["server_slug"], r["tool"])
+    )
+    tools_truncated = len(tools) > _FAILING_TOOLS_LIMIT
+    tools = tools[:_FAILING_TOOLS_LIMIT]
+
     return {
         "window_hours": hours,
         "total": total_all,
@@ -1639,6 +1684,9 @@ async def tool_call_stats(
         "truncated": truncated,
         "row_limit": _STATS_ROW_LIMIT,
         "servers": servers,
+        "tools": tools,
+        "tools_limit": _FAILING_TOOLS_LIMIT,
+        "tools_truncated": tools_truncated,
     }
 
 
@@ -1650,6 +1698,8 @@ async def list_tool_calls(
     before: str | None = None,
     server: str | None = None,
     tool: str | None = None,
+    tool_exact: bool = False,
+    since_hours: int | None = None,
     outcome: str | None = None,
     errors_only: bool = False,
     key_id: str | None = None,
@@ -1662,16 +1712,23 @@ async def list_tool_calls(
     limit = max(1, min(int(limit), 200))
     async with async_session() as s:
         stmt = select(ToolCall).order_by(ToolCall.created_at.desc(), ToolCall.id.desc())
+        if since_hours is not None:
+            hours = max(1, min(int(since_hours), 720))
+            cutoff = datetime.now(timezone.utc) - timedelta(hours=hours)
+            stmt = stmt.where(ToolCall.created_at >= cutoff)
         if server and server.strip():
             stmt = stmt.where(ToolCall.server_slug == server.strip().casefold())
         if tool and tool.strip():
-            escaped = (
-                tool.strip()
-                .replace("\\", "\\\\")
-                .replace("%", "\\%")
-                .replace("_", "\\_")
-            )
-            stmt = stmt.where(ToolCall.tool.ilike(f"%{escaped}%", escape="\\"))
+            name = tool.strip()
+            if tool_exact:
+                stmt = stmt.where(ToolCall.tool == name)
+            else:
+                escaped = (
+                    name.replace("\\", "\\\\")
+                    .replace("%", "\\%")
+                    .replace("_", "\\_")
+                )
+                stmt = stmt.where(ToolCall.tool.ilike(f"%{escaped}%", escape="\\"))
         if errors_only:
             stmt = stmt.where(ToolCall.outcome != "ok")
         elif outcome and outcome.strip():

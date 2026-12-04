@@ -108,8 +108,8 @@
 
 ### Task 5: Deploy smoke
 
-- [ ] **Step 1: `deploy/gateway-deploy.sh` on vultr**
+- [x] **Step 1: `deploy/gateway-deploy.sh` on vultr** (2026-12-04: healthy; ensure_defaults 0; 42 seeds; digest 9f29a3639e90)
 
-- [ ] **Step 2: Confirm new TOML-only slug appears after restart without Python edit**
+- [x] **Step 2: Confirm new TOML-only slug appears after restart without Python edit** (Mode B list: `id`/`slug` string ids; `catalog_mode` B; `catalog_readonly` true; no hand-edited `DEFAULT_APPS` literal)
 
-- [ ] **Step 3: Connect one oauth app by slug; Probe**
+- [x] **Step 3: Connect one oauth app by slug; Probe** (production `pcloud` already Connected with `recipe_slug=pcloud`, 22 tools; live HTTP re-probe blocked by Turnstile on password login)

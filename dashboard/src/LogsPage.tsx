@@ -1,5 +1,19 @@
-import { Fragment, useCallback, useEffect, useRef, useState, type FormEvent } from "react";
-import { api, type AuditEvent, type ToolCallRow, type ToolCallStatsResponse } from "./api";
+import {
+  Fragment,
+  useCallback,
+  useEffect,
+  useRef,
+  useState,
+  type FormEvent,
+  type ReactNode,
+} from "react";
+import {
+  api,
+  type AuditEvent,
+  type ToolCallFailingToolStat,
+  type ToolCallRow,
+  type ToolCallStatsResponse,
+} from "./api";
 import { fmtDurationMs, fmtTimestamp, traceHref } from "./format";
 
 type Tab = "audit" | "calls";
@@ -9,22 +23,99 @@ type WindowHours = 24 | 168 | 720;
 type CallFilters = {
   server: string;
   tool: string;
+  /** When true, `/tool-calls` uses exact tool equality (failing-tools drill-down). */
+  toolExact: boolean;
+  /** When set, `/tool-calls` restricts to this rolling window (hours). */
+  sinceHours: number | null;
   key_id: string;
   outcome: OutcomeFilter;
 };
 
-const EMPTY_FILTERS: CallFilters = { server: "", tool: "", key_id: "", outcome: "all" };
+const EMPTY_FILTERS: CallFilters = {
+  server: "",
+  tool: "",
+  toolExact: false,
+  sinceHours: null,
+  key_id: "",
+  outcome: "all",
+};
 const WINDOWS: Array<{ hours: WindowHours; label: string }> = [
   { hours: 24, label: "24h" },
   { hours: 168, label: "7d" },
   { hours: 720, label: "30d" },
 ];
 
+// Hint buckets over gateway ERROR_CODES (portunus_shared.errors).
+const AUTH_OUTCOMES = new Set([
+  "auth_required",
+  "unauthorized",
+  "revoked",
+  "not_granted",
+  "server_disabled",
+  "tool_disabled",
+]);
+const UPSTREAM_OUTCOMES = new Set([
+  "upstream_timeout",
+  "upstream_crash",
+  "runner_unavailable",
+  "timeout", // legacy fixture / non-spec alias
+]);
+const CAPACITY_OUTCOMES = new Set(["rate_limited", "child_cap"]);
+const LOCAL_CONFIG_OUTCOMES = new Set(["spawn_rejected", "spawn_failed"]);
+const SCHEMA_OUTCOMES = new Set([
+  "schema_mismatch",
+  "schema_drift",
+  "tool_missing",
+  "upstream_error",
+  "error", // legacy fixture / non-spec alias
+]);
+// Hint-less on purpose: invalid_tool_arguments (agent payload), cancelled,
+// payload_too_large, unsupported, invalid_gateway_arguments, invalid_cursor.
+
 function fmtErrorRate(rate: number): string {
   const pct = rate * 100;
   if (pct === 0) return "0%";
   if (pct < 0.1) return "<0.1%";
   return `${pct.toFixed(1)}%`;
+}
+
+function isFailingToolSelected(
+  filters: CallFilters,
+  serverSlug: string,
+  tool: string,
+): boolean {
+  return (
+    filters.server.trim().toLowerCase() === serverSlug.toLowerCase() &&
+    filters.tool.trim() === tool &&
+    filters.toolExact &&
+    filters.outcome === "errors"
+  );
+}
+
+function reconnectHint(outcome: string | null | undefined): string | null {
+  if (!outcome) return null;
+  if (AUTH_OUTCOMES.has(outcome)) {
+    if (outcome === "server_disabled" || outcome === "tool_disabled") {
+      return "Disabled in Portunus — enable the server or tool on Apps, then Probe.";
+    }
+    if (outcome === "revoked" || outcome === "unauthorized" || outcome === "not_granted") {
+      return "Agent key rejected or not granted — fix the key / grant on Agent keys, then retry.";
+    }
+    return "Needs reconnect — open Apps → Authorize / paste token, then Probe.";
+  }
+  if (UPSTREAM_OUTCOMES.has(outcome)) {
+    return "Upstream flaky or down — Probe from Apps; check Fleet runner health if stdio.";
+  }
+  if (CAPACITY_OUTCOMES.has(outcome)) {
+    return "Gateway capacity hit (per-key rate limit or child cap) — retry later or raise the limit.";
+  }
+  if (LOCAL_CONFIG_OUTCOMES.has(outcome)) {
+    return "Local spawn/exec failed — fix the stdio command, env, or runner policy on Apps/Fleet.";
+  }
+  if (SCHEMA_OUTCOMES.has(outcome)) {
+    return "Vendor/tool errors — open the Apps drawer for Probe or a schema override if the contract drifted.";
+  }
+  return null;
 }
 
 export function LogsPage() {
@@ -94,6 +185,8 @@ export function LogsPage() {
             before: append ? callsNext ?? undefined : undefined,
             server: filters.server.trim() || undefined,
             tool: filters.tool.trim() || undefined,
+            tool_exact: filters.toolExact || undefined,
+            since_hours: filters.sinceHours ?? undefined,
             key_id: filters.key_id.trim() || undefined,
             outcome: filters.outcome === "ok" ? "ok" : undefined,
             errors_only: filters.outcome === "errors" ? true : undefined,
@@ -124,17 +217,121 @@ export function LogsPage() {
     }
   }, [tab, windowHours, loadStats]);
 
+  // Keep failing-tools drill-down window in sync with the stats selector.
+  useEffect(() => {
+    setFilters((prev) =>
+      prev.sinceHours != null && prev.sinceHours !== windowHours
+        ? { ...prev, sinceHours: windowHours }
+        : prev,
+    );
+    setDraft((prev) =>
+      prev.sinceHours != null && prev.sinceHours !== windowHours
+        ? { ...prev, sinceHours: windowHours }
+        : prev,
+    );
+  }, [windowHours]);
+
   const next = tab === "audit" ? auditNext : callsNext;
   const windowLabel = WINDOWS.find((w) => w.hours === windowHours)?.label ?? `${windowHours}h`;
-  const hasFilters = Boolean(
-    filters.server.trim() || filters.tool.trim() || filters.key_id.trim() || filters.outcome !== "all",
+  const failingTools = stats?.tools ?? [];
+  const selectedFailingTool = failingTools.find((t) =>
+    isFailingToolSelected(filters, t.server_slug, t.tool),
   );
+  const failingHint = reconnectHint(selectedFailingTool?.top_outcome);
+  const toolsRowLimitNote =
+    stats && stats.truncated
+      ? ` (from latest ${stats.row_limit ? stats.row_limit.toLocaleString() : "capped"} calls)`
+      : "";
+  let toolsSampleNote: string | null = null;
+  if (stats && (stats.tools_truncated || stats.truncated)) {
+    if (!stats.tools_truncated) {
+      toolsSampleNote = ` · sample${toolsRowLimitNote}`;
+    } else {
+      const top = stats.tools_limit ? `top ${stats.tools_limit} shown` : "truncated";
+      toolsSampleNote = ` · ${top}${toolsRowLimitNote}`;
+    }
+  }
+  const hasFilters = Boolean(
+    filters.server.trim() ||
+      filters.tool.trim() ||
+      filters.key_id.trim() ||
+      filters.outcome !== "all" ||
+      filters.toolExact ||
+      filters.sinceHours != null,
+  );
+
+  function renderFailingToolRows(): ReactNode {
+    if (statsLoading && !stats) {
+      return (
+        <tr>
+          <td colSpan={5} className="muted">
+            Loading stats…
+          </td>
+        </tr>
+      );
+    }
+    if (failingTools.length === 0) {
+      let emptyMsg: string;
+      if (statsError || !stats) {
+        emptyMsg = "Stats unavailable";
+      } else if (!("tools" in stats)) {
+        emptyMsg = "Failing-tools rollup not available on this gateway";
+      } else {
+        emptyMsg = `No tool errors in the last ${windowLabel}`;
+      }
+      return (
+        <tr>
+          <td colSpan={5} className="muted">
+            {emptyMsg}
+          </td>
+        </tr>
+      );
+    }
+    return failingTools.map((t: ToolCallFailingToolStat) => {
+      const selected = isFailingToolSelected(filters, t.server_slug, t.tool);
+      return (
+        <tr
+          key={`${t.server_slug}:${t.tool}`}
+          className={`logs-row-toggle${selected ? " logs-row-selected" : ""}`}
+          tabIndex={0}
+          role="button"
+          aria-pressed={selected}
+          title="Click to filter error calls for this tool"
+          onClick={() => selectFailingTool(t.server_slug, t.tool)}
+          onKeyDown={(e) => {
+            if (e.key === "Enter" || e.key === " ") {
+              e.preventDefault();
+              selectFailingTool(t.server_slug, t.tool);
+            }
+          }}
+        >
+          <td data-label="Server">
+            <strong>{t.server_slug}</strong>
+          </td>
+          <td data-label="Tool">
+            <code>{t.tool}</code>
+          </td>
+          <td data-label="Errors" className="mono">
+            <span className="app-pill warn">{t.errors}</span>
+          </td>
+          <td data-label="Error rate" className="mono">
+            {fmtErrorRate(t.error_rate)}
+          </td>
+          <td data-label="Top outcome" className="mono">
+            {t.top_outcome ?? "—"}
+          </td>
+        </tr>
+      );
+    });
+  }
 
   function applyFilters(e: FormEvent) {
     e.preventDefault();
     setFilters((prev) =>
       prev.server === draft.server &&
       prev.tool === draft.tool &&
+      prev.toolExact === draft.toolExact &&
+      prev.sinceHours === draft.sinceHours &&
       prev.key_id === draft.key_id &&
       prev.outcome === draft.outcome
         ? prev
@@ -149,8 +346,36 @@ export function LogsPage() {
 
   function selectServerFilter(slug: string) {
     const nextServer = filters.server.trim().toLowerCase() === slug.toLowerCase() ? "" : slug;
+    // Keep toolExact while the tool text is unchanged; only the tool input clears it.
     setDraft((prev) => ({ ...prev, server: nextServer }));
     setFilters((prev) => ({ ...prev, server: nextServer }));
+  }
+
+  function selectFailingTool(serverSlug: string, tool: string) {
+    const same = isFailingToolSelected(filters, serverSlug, tool);
+    // Toggle only drill fields — no snapshot restore (avoids stale filter races).
+    const patch: Pick<
+      CallFilters,
+      "server" | "tool" | "toolExact" | "sinceHours" | "outcome" | "key_id"
+    > = same
+      ? {
+          server: "",
+          tool: "",
+          toolExact: false,
+          sinceHours: null,
+          outcome: "all",
+          key_id: "",
+        }
+      : {
+          server: serverSlug,
+          tool,
+          toolExact: true,
+          sinceHours: windowHours,
+          outcome: "errors",
+          key_id: "", // stats are all-keys; keep the drilled list aligned
+        };
+    setDraft((prev) => ({ ...prev, ...patch }));
+    setFilters((prev) => ({ ...prev, ...patch }));
   }
 
   function handleRefresh() {
@@ -359,6 +584,37 @@ export function LogsPage() {
             </div>
           </section>
 
+          <section className="card" aria-label="Failing tools">
+            <div className="card-header logs-stats-header">
+              <div>
+                <p className="section-kicker">Failing tools</p>
+                <h2>
+                  Top tools by error count
+                  {toolsSampleNote ? (
+                    <span className="logs-stats-summary muted">{toolsSampleNote}</span>
+                  ) : null}
+                </h2>
+              </div>
+            </div>
+            <div className="card-body">
+              {failingHint ? <div className="notice">{failingHint}</div> : null}
+              <div className="table-wrap">
+                <table className="flush">
+                  <thead>
+                    <tr>
+                      <th>Server</th>
+                      <th>Tool</th>
+                      <th>Errors</th>
+                      <th>Error rate</th>
+                      <th>Top outcome</th>
+                    </tr>
+                  </thead>
+                  <tbody>{renderFailingToolRows()}</tbody>
+                </table>
+              </div>
+            </div>
+          </section>
+
           <form className="logs-filters" onSubmit={applyFilters} aria-label="Filter tool calls">
             <input
               type="search"
@@ -375,11 +631,23 @@ export function LogsPage() {
             </datalist>
             <input
               type="search"
-              placeholder="Tool name contains…"
+              placeholder={draft.toolExact ? "Exact tool name…" : "Tool name contains…"}
               aria-label="Filter by tool name"
               value={draft.tool}
-              onChange={(e) => setDraft((prev) => ({ ...prev, tool: e.target.value }))}
+              onChange={(e) =>
+                setDraft((prev) => ({
+                  ...prev,
+                  tool: e.target.value,
+                  toolExact: false,
+                  sinceHours: null,
+                }))
+              }
             />
+            {draft.toolExact ? (
+              <span className="app-pill" title="Failing-tools drill-down uses exact tool match">
+                Exact tool
+              </span>
+            ) : null}
             <input
               type="search"
               placeholder="Key ID…"
@@ -392,6 +660,7 @@ export function LogsPage() {
               value={draft.outcome}
               onChange={(e) => {
                 const outcome = e.target.value as OutcomeFilter;
+                // Keep toolExact while tool text is unchanged (tool input clears it).
                 setDraft((prev) => ({ ...prev, outcome }));
                 setFilters((prev) => ({ ...prev, outcome }));
               }}

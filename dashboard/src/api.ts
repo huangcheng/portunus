@@ -349,6 +349,16 @@ export type ToolCallServerStat = {
   p95_ms: number | null;
 };
 
+export type ToolCallFailingToolStat = {
+  server_slug: string;
+  tool: string;
+  total: number;
+  ok: number;
+  errors: number;
+  error_rate: number;
+  top_outcome: string | null;
+};
+
 export type ToolCallStatsResponse = {
   window_hours: number;
   total: number;
@@ -356,6 +366,10 @@ export type ToolCallStatsResponse = {
   truncated: boolean;
   row_limit?: number;
   servers: ToolCallServerStat[];
+  /** Tools with ≥1 error in the window, sorted by errors desc (capped). */
+  tools?: ToolCallFailingToolStat[];
+  tools_limit?: number;
+  tools_truncated?: boolean;
 };
 
 export type TemporalStatus = {
@@ -689,6 +703,10 @@ export const api = {
     before?: string;
     server?: string;
     tool?: string;
+    /** Exact tool name match (Logs failing-tools drill-down). Default: substring. */
+    tool_exact?: boolean;
+    /** Restrict to calls newer than now − N hours (matches stats window). */
+    since_hours?: number;
     outcome?: string;
     errors_only?: boolean;
     key_id?: string;
@@ -700,6 +718,8 @@ export const api = {
     if (q?.before) p.set("before", q.before);
     if (q?.server) p.set("server", q.server);
     if (q?.tool) p.set("tool", q.tool);
+    if (q?.tool_exact) p.set("tool_exact", "true");
+    if (q?.since_hours != null) p.set("since_hours", String(q.since_hours));
     if (q?.errors_only) p.set("errors_only", "true");
     else if (q?.outcome) p.set("outcome", q.outcome);
     if (q?.key_id) p.set("key_id", q.key_id);

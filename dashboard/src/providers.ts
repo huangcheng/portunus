@@ -43,8 +43,6 @@ export function catalogMutationsAllowed(catalog: CatalogApp[]): boolean {
   return catalog.every((a) => sqlCatalogId(a) !== null);
 }
 
-/** @deprecated use CatalogApp — kept as alias while panels migrate */
-export type WellKnownApp = CatalogApp;
 export type OAuthApp = CatalogApp & { connection: "oauth" };
 export type WebDavApp = CatalogApp & { connection: "webdav" };
 export type HttpApp = CatalogApp & { connection: "http" };
