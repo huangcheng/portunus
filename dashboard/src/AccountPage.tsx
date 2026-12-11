@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useState, type FormEvent } from "react";
+import Avatar from "@winkfold/avatars";
 import QRCode from "qrcode";
 import { api, type AuthStatus, type PasskeyInfo, type RecoveryStatus } from "./api";
 import { confirmPassword } from "./ConfirmPassword";
@@ -100,15 +101,13 @@ export function AccountPage() {
     void load();
   }, [load]);
 
-  const initial = (status?.username ?? "?").slice(0, 1).toUpperCase();
-
   return (
     <div className="stack account-page">
       {error && <div className="notice error">{error}</div>}
       <section className="account-identity" aria-label="Operator">
         <div className="account-who">
-          <div className="account-avatar" aria-hidden>
-            {initial}
+          <div className="account-avatar">
+            <Avatar name={status?.username ?? "operator"} size={48} shape="squircle" interactive />
           </div>
           <div>
             <h2>{status?.username ?? "…"}</h2>

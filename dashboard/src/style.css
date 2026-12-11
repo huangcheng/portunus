@@ -1362,10 +1362,8 @@ table.flush tbody tr.logs-row-selected {
 .account-who h2 { margin: 0; font-size: 22px; letter-spacing: -0.03em; }
 .account-who p { margin: 4px 0 0; color: var(--muted-foreground); font-size: 13px; }
 .account-avatar {
-  width: 48px; height: 48px; border-radius: 14px;
+  width: 48px; height: 48px; flex-shrink: 0;
   display: grid; place-items: center;
-  background: var(--primary); color: var(--primary-foreground);
-  font-weight: 650; font-size: 18px;
 }
 .account-identity dl { display: grid; grid-template-columns: repeat(3, auto); gap: 28px; margin: 0; }
 .account-identity dt { font-size: 11px; color: var(--muted-foreground); }
